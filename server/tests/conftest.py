@@ -41,4 +41,6 @@ async def setup_test_db() -> AsyncGenerator[None, None]:
         for statement in CREATE_FTS5_SQL.strip().split(";"):
             if statement.strip():
                 await conn.execute(text(statement.strip()))
+        # ضمان عدم تسرب حالة زر الإيقاف الطارئ من اختبار R-17 إلى الاختبارات التالية
+        await conn.execute(text("DELETE FROM settings WHERE key = 'agent_emergency_killed'"))
     yield

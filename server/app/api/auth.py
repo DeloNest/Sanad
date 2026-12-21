@@ -63,9 +63,14 @@ async def refresh_tokens(
     now = datetime.now(UTC)
     now_iso = now.isoformat()
 
-    # 1. التحقق من انحراف الوقت (Clock drift <= 300 ثانية)
+    # 1. التحقق من انحراف الوقت (Clock drift <= 300 ثانية) ورفض التوقيت بلا منطقة زمنية
     try:
         req_time = datetime.fromisoformat(req.ts)
+        if req_time.tzinfo is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Timestamp must include timezone info (ISO-8601 UTC)",
+            )
         if abs((now - req_time).total_seconds()) > 300:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -104,9 +109,12 @@ async def refresh_tokens(
             detail="Invalid device signature",
         )
 
-    # 4. فحص رمز التحديث
+    # 4. فحص رمز التحديث وربطه بنفس الجهاز (R-12)
     token_hash = hash_with_pepper(req.refresh_token)
-    stmt_rt = select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+    stmt_rt = select(RefreshToken).where(
+        RefreshToken.token_hash == token_hash,
+        RefreshToken.device_id == req.device_id,
+    )
     res_rt = await session.execute(stmt_rt)
     token_entry = res_rt.scalar_one_or_none()
 

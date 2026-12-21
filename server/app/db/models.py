@@ -401,3 +401,28 @@ class Setting(Base):
     key: Mapped[str] = mapped_column(String, primary_key=True)
     value_json: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class WebAuthnCredential(Base):
+    """مفاتيح المرور (Passkeys / WebAuthn) لتسجيل الدخول الآمن للويب."""
+
+    __tablename__ = "webauthn_credentials"
+
+    credential_id: Mapped[str] = mapped_column(String, primary_key=True)
+    public_key: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    sign_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    label: Mapped[str] = mapped_column(String, default="My Passkey", nullable=False)
+    transports_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    created_at: Mapped[str] = mapped_column(String, nullable=False)
+    last_used_at: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class EncryptedSecret(Base):
+    """خزنة الأسرار المشفرة بـ AES-256-GCM: تُحقن عند التنفيذ فقط ولا تدخل سياق النموذج."""
+
+    __tablename__ = "encrypted_secrets"
+
+    name: Mapped[str] = mapped_column(String, primary_key=True)
+    value_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    scope: Mapped[str] = mapped_column(String, default="executor", nullable=False)
+    updated_at: Mapped[str] = mapped_column(String, nullable=False)

@@ -50,10 +50,13 @@ class Settings(BaseSettings):
     enc_key: str = Field(default="", alias="ENC_KEY")
     pepper: str = Field(default="sanad_default_pepper_for_test", alias="PEPPER")
 
-    # المصادقة
-    access_token_ttl_min: int = Field(default=43200, alias="ACCESS_TOKEN_TTL_MIN")
+    # المصادقة (R-12: 15 دقيقة لرمز الوصول + WebAuthn Passkeys)
+    access_token_ttl_min: int = Field(default=15, alias="ACCESS_TOKEN_TTL_MIN")
     pairing_code_ttl_min: int = Field(default=10, alias="PAIRING_CODE_TTL_MIN")
     cf_access_required: bool = Field(default=False, alias="CF_ACCESS_REQUIRED")
+    webauthn_rp_id: str = Field(default="localhost", alias="WEBAUTHN_RP_ID")
+    webauthn_rp_name: str = Field(default="سند — Sanad", alias="WEBAUTHN_RP_NAME")
+    webauthn_origin: str = Field(default="http://localhost:8000", alias="WEBAUTHN_ORIGIN")
 
     # الاحتفاظ بالبيانات (R-21)
     retention_events_days: int = Field(default=30, alias="RETENTION_EVENTS_DAYS")

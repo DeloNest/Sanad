@@ -14,6 +14,7 @@ from app.core.agent.policy import AgentSessionState, policy
 from app.core.agent.router import route_request
 from app.core.hitl.engine import hitl_engine
 from app.core.llm.client import LLMClient, LLMResponse
+from app.core.safety.kill_switch import is_kill_switch_active
 from app.core.ws.connection_manager import connection_manager
 from app.core.ws.protocol import make_envelope
 from app.db.models import ChatMessage
@@ -62,7 +63,17 @@ class AgentRunner:
         has_attachments: bool = False,
         sensitivity_max: str = "normal",
     ) -> str:
-        """تشغيل دورة الوكيل الكاملة مع البث اللحظي والالتزام بالحدود القصوى R-18."""
+        """تشغيل دورة الوكيل الكاملة مع البث اللحظي والالتزام بالحدود القصوى R-18 و R-17."""
+        if await is_kill_switch_active(session):
+            killed_msg = (
+                "الوكيل متوقف حالياً عبر زر الإيقاف الطارئ. أعد تفعيله من الإعدادات للمتابعة."
+            )
+            await connection_manager.send_json(
+                device_id,
+                make_envelope("error", {"code": "KILL_SWITCH_ACTIVE", "message": killed_msg}),
+            )
+            return killed_msg
+
         effective_task_id = task_id or f"tsk_{uuid.uuid4().hex[:12]}"
         initial_tainted = bool(trigger_event_id or has_attachments)
         agent_session = AgentSessionState(device_id=device_id, tainted=initial_tainted)
@@ -217,7 +228,21 @@ class AgentRunner:
                     )
 
                     effective_tier = max(tool.risk_tier, auth_decision.elevated_tier or 0)
-                    if effective_tier >= 2:
+                    # الأدوات التي تبني بطاقة HITL الخاصة بها (مع فحص AppPolicy واشتقاق المستلم R-02)
+                    self_hitl_tools = {
+                        "propose_reply",
+                        "schedule_message",
+                        "gmail_send",
+                        "calendar_create",
+                    }
+                    if tool.name in self_hitl_tools:
+                        tool_result_content = await tool.run(
+                            validated_args,
+                            ctx={"device_id": device_id, "session": session},
+                        )
+                        if tool.name == "propose_reply" and tool_result_content.get("action_id"):
+                            agent_session.reply_proposals_count += 1
+                    elif effective_tier >= 2:
                         action = await hitl_engine.create_action(
                             session=session,
                             device_id=device_id,
@@ -227,11 +252,12 @@ class AgentRunner:
                             extra_warnings=(
                                 [auth_decision.warning] if auth_decision.warning else None
                             ),
+                            risk_tier_override=effective_tier,
                         )
                         if tool.name in ("mock_t2", "propose_reply"):
                             agent_session.reply_proposals_count += 1
 
-                        tool_result_content: dict[str, Any] = {
+                        tool_result_content = {
                             "status": "pending_user_approval",
                             "action_id": action.id,
                             "notice": "تم تجهيز بطاقة الموافقة وإرسالها للمستخدم للاعتماد.",

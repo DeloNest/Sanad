@@ -15,6 +15,7 @@ from app.api.health import router as health_router
 from app.api.ingest import router as ingest_router
 from app.api.pairing import router as pairing_router
 from app.api.policies import router as policies_router
+from app.api.security import router as security_router
 from app.api.ws import router as ws_router
 from app.config import settings
 from app.core.agent.loop import agent_runner
@@ -137,6 +138,7 @@ def create_app() -> FastAPI:
     app.include_router(ingest_router)
     app.include_router(contacts_router)
     app.include_router(policies_router)
+    app.include_router(security_router)
     app.include_router(briefings_router)
     app.include_router(audio_router)
     app.include_router(files_router)

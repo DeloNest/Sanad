@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.security import require_web_auth
 from app.core.audit import append_audit_log, verify_audit_chain
 from app.core.crypto import hash_with_pepper
 from app.core.llm.client import LLMClient, test_model_connection
@@ -21,6 +22,7 @@ from app.core.llm.profiles import (
     load_models_config,
     save_models_config,
 )
+from app.core.safety.sandbox import validate_outbound_url
 from app.db.base import get_db_session
 from app.db.models import AppPolicy, Device, Event, PairingCode
 
@@ -91,6 +93,7 @@ def get_dashboard_html() -> str:
     status_code=status.HTTP_201_CREATED,
 )
 async def generate_web_pairing_code(
+    _actor: str = Depends(require_web_auth),
     session: AsyncSession = Depends(get_db_session),
 ) -> NewPairingCodeResponse:
     """توليد كود اقتران مؤقت جديد لربط تطبيق الجوال مباشرة من لوحة التحكم."""
@@ -127,6 +130,7 @@ async def generate_web_pairing_code(
 
 @router.get("/v1/web/stats", response_model=WebStatsResponse)
 async def get_web_stats(
+    _actor: str = Depends(require_web_auth),
     session: AsyncSession = Depends(get_db_session),
 ) -> WebStatsResponse:
     """إرجاع إحصائيات الخادم وصحة السجل والأجهزة المقترنة."""
@@ -149,6 +153,7 @@ async def get_web_stats(
 
 @router.get("/v1/web/devices")
 async def get_web_devices(
+    _actor: str = Depends(require_web_auth),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[dict[str, Any]]:
     """قائمة الأجهزة المقترنة بالخادم."""
@@ -161,6 +166,7 @@ async def get_web_devices(
             "name": d.name,
             "created_at": d.created_at,
             "last_seen_at": d.last_seen_at,
+            "revoked_at": d.revoked_at,
             "app_version": d.app_version,
             "android_sdk": d.android_sdk,
         }
@@ -169,15 +175,17 @@ async def get_web_devices(
 
 
 @router.get("/v1/web/models")
-async def get_web_models() -> dict[str, Any]:
-    """جلب إعدادات النماذج الحالية مع القوالب الجاهزة."""
+async def get_web_models(
+    _actor: str = Depends(require_web_auth),
+) -> dict[str, Any]:
+    """جلب إعدادات النماذج الحالية مع إزالة أي مفتاح API صريح (منع التسريب)."""
     config = load_models_config()
     dumped = config.model_dump(exclude_none=True)
 
     for _, p_val in dumped.get("profiles", {}).items():
         for entry in p_val.get("chain", []):
-            if "api_key" in entry and entry["api_key"]:
-                raw = entry["api_key"]
+            raw = entry.pop("api_key", None)
+            if raw:
                 if len(raw) > 8:
                     entry["api_key_masked"] = raw[:4] + "••••" + raw[-4:]
                 else:
@@ -187,24 +195,18 @@ async def get_web_models() -> dict[str, Any]:
 
     presets = [
         {
-            "id": "omniroute",
-            "name": "OmniRoute (الوسيط الموحد على سيرفرك)",
-            "base_url": "http://192.168.100.28:20128/v1",
-            "reasoner_model": "gpt-4o",
-            "fast_model": "gpt-4o-mini",
-            "requires_key": True,
-        },
-        {
-            "id": "openrouter",
-            "name": "OpenRouter (Claude 3.5 Sonnet / DeepSeek / GPT-4o)",
-            "base_url": "https://openrouter.ai/api/v1",
-            "reasoner_model": "anthropic/claude-3.5-sonnet",
-            "fast_model": "anthropic/claude-3.5-haiku",
+            "id": "anthropic",
+            "name": "Anthropic Claude (مباشر)",
+            "provider": "anthropic",
+            "base_url": "https://api.anthropic.com/v1",
+            "reasoner_model": "claude-sonnet-4-20250514",
+            "fast_model": "claude-3-5-haiku-latest",
             "requires_key": True,
         },
         {
             "id": "openai",
             "name": "OpenAI الرسمي (GPT-4o)",
+            "provider": "openai_compat",
             "base_url": "https://api.openai.com/v1",
             "reasoner_model": "gpt-4o",
             "fast_model": "gpt-4o-mini",
@@ -212,15 +214,17 @@ async def get_web_models() -> dict[str, Any]:
         },
         {
             "id": "gemini",
-            "name": "Google Gemini (عبر OpenAI-Compat)",
+            "name": "Google Gemini (OpenAI-Compat)",
+            "provider": "gemini",
             "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
-            "reasoner_model": "gemini-1.5-pro",
-            "fast_model": "gemini-1.5-flash",
+            "reasoner_model": "gemini-2.5-pro",
+            "fast_model": "gemini-2.5-flash",
             "requires_key": True,
         },
         {
             "id": "ollama",
             "name": "Ollama محلي (بدون إنترنت وبخصوصية 100%)",
+            "provider": "ollama",
             "base_url": "http://localhost:11434/v1",
             "reasoner_model": "qwen2.5:7b",
             "fast_model": "qwen2.5:3b",
@@ -237,6 +241,7 @@ async def get_web_models() -> dict[str, Any]:
 @router.post("/v1/web/models")
 async def update_web_models(
     req: UpdateModelsRequest,
+    actor: str = Depends(require_web_auth),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     """تحديث ملف models.yaml وتطبيق الإعدادات على السكرتير فوراً."""
@@ -246,11 +251,12 @@ async def update_web_models(
 
         from app.core.agent.loop import agent_runner
 
+        await agent_runner.llm.aclose()
         agent_runner.llm = LLMClient(config=new_config)
 
         await append_audit_log(
             session,
-            actor="web_dashboard",
+            actor=actor,
             event="llm_models_config_updated",
             details={
                 "reasoner_models": [
@@ -274,8 +280,15 @@ async def update_web_models(
 
 
 @router.post("/v1/web/models/test")
-async def test_web_model(req: TestModelRequest) -> dict[str, Any]:
-    """فحص استجابة وسرعة نموذج الذكاء الاصطناعي المحدد قبل الحفظ."""
+async def test_web_model(
+    req: TestModelRequest,
+    _actor: str = Depends(require_web_auth),
+) -> dict[str, Any]:
+    """فحص استجابة وسرعة نموذج الذكاء الاصطناعي المحدد مع حماية SSRF."""
+    ok_url, reason = validate_outbound_url(req.base_url, allow_local_llm=True)
+    if not ok_url:
+        raise HTTPException(status_code=400, detail=reason)
+
     result = await test_model_connection(
         base_url=req.base_url,
         model=req.model,
@@ -286,43 +299,37 @@ async def test_web_model(req: TestModelRequest) -> dict[str, Any]:
 
 
 @router.post("/v1/web/chat", response_model=WebChatResponse)
-async def web_chat(req: WebChatRequest) -> WebChatResponse:
-    """إرسال رسالة مباشرة للسكرتير من لوحة التحكم لتجربة النموذج الفعلي."""
+async def web_chat(
+    req: WebChatRequest,
+    actor: str = Depends(require_web_auth),
+    session: AsyncSession = Depends(get_db_session),
+) -> WebChatResponse:
+    """إرسال رسالة عبر حلقة الوكيل الحقيقية مع فرض الميزانية والأمان."""
     msg = req.message.strip()
     if not msg:
         raise HTTPException(status_code=400, detail="الرسالة فارغة")
 
-    client = LLMClient()
+    from app.core.agent.loop import agent_runner
+
     try:
-        resp = await client.chat(
-            profile="reasoner",
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "أنت (سند)، السكرتير الشخصي الذكي للمستخدم. "
-                        "تتحدث بلباقة وباللغة العربية الفصحى أو بلهجة سعودية مهذبة. "
-                        "أنت تعمل من الخادم المنزلي للمستخدم لحفظ خصوصيته."
-                    ),
-                },
-                {"role": "user", "content": msg},
-            ],
+        import time
+
+        t0 = time.perf_counter()
+        reply = await agent_runner.run(
+            device_id=actor,
+            user_message=msg,
+            session=session,
         )
         return WebChatResponse(
-            reply=resp.text,
-            model_used=resp.model_used,
-            latency_ms=resp.latency_ms,
+            reply=reply,
+            model_used="agent",
+            latency_ms=int((time.perf_counter() - t0) * 1000),
         )
     except Exception as e:
-        err_msg = (
-            f"عذراً، حدث خطأ أثناء الاتصال بنموذج الذكاء الاصطناعي: {e}. "
-            "يرجى التحقق من إعدادات النماذج ومفتاح API في تبويب (إعدادات النماذج)."
-        )
-        return WebChatResponse(
-            reply=err_msg,
-            model_used="none",
-            latency_ms=0,
-        )
+        raise HTTPException(
+            status_code=502,
+            detail=f"تعذر إكمال الطلب: {e}",
+        ) from e
 
 
 @router.get("/download/app", response_class=FileResponse)

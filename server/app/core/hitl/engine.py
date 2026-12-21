@@ -1,20 +1,25 @@
-"""محرك الاعتماد البشري (HITL Engine) وفرض القواعد الأمنية R-01..R-06 (Section 10.5)."""
+"""محرك الاعتماد البشري (HITL Engine) وفرض القواعد الأمنية R-01..R-06 بقفل SQLite ذري."""
 
 import hashlib
 import json
+import os
+import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import append_audit_log
 from app.core.hitl.preview import build_preview
 from app.core.safety.dlp import dlp_scan
+from app.core.safety.kill_switch import is_kill_switch_active
 from app.core.ws.connection_manager import connection_manager
-from app.db.models import Action
+from app.db.models import Action, Job
 from app.tools.base import BaseTool
+
+TEXT_ARG_KEYS = ("draft_text", "body", "message", "text", "action_detail", "content")
 
 
 def canonical_json(data: Any) -> str:
@@ -23,9 +28,27 @@ def canonical_json(data: Any) -> str:
 
 
 def compute_args_hash(data: Any) -> str:
-    """حساب تجزئة وسائط الأداة SHA-256 لربط الموافقة بها بدقة."""
+    """حساب تجزئة وسائط الأداة SHA-256 لربط الموافقة بالمستلم والنص بدقة."""
     c_json = canonical_json(data)
     return hashlib.sha256(c_json.encode("utf-8")).hexdigest()
+
+
+def _extract_primary_text(args_dict: dict[str, Any]) -> str:
+    for key in TEXT_ARG_KEYS:
+        val = args_dict.get(key)
+        if isinstance(val, str) and val.strip():
+            return val
+    return ""
+
+
+def _apply_edited_text(args_dict: dict[str, Any], edited_text: str) -> dict[str, Any]:
+    updated = dict(args_dict)
+    for key in TEXT_ARG_KEYS:
+        if key in updated:
+            updated[key] = edited_text
+            return updated
+    updated["text"] = edited_text
+    return updated
 
 
 class HITLEngine:
@@ -42,23 +65,19 @@ class HITLEngine:
         extra_warnings: list[str] | None = None,
         recipient_info: dict[str, Any] | None = None,
         thread_context: list[dict[str, Any]] | None = None,
+        risk_tier_override: int | None = None,
     ) -> Action:
-        """إنشاء إجراء جديد في حالة PENDING_APPROVAL وبناء المعاينة وإرسال البطاقة للجوال."""
+        """إنشاء إجراء جديد في حالة PENDING_APPROVAL وبناء المعاينة وإرسال البطاقة."""
         now = datetime.now(UTC)
         now_iso = now.isoformat()
+        effective_tier = max(tool.risk_tier, risk_tier_override or 0)
 
         # 1. حساب التجزئة الصارمة للوسائط R-05
         args_hash = compute_args_hash(args_dict)
 
-        # 2. فحص تسريب البيانات DLP على النصوص
-        raw_text = (
-            args_dict.get("message")
-            or args_dict.get("text")
-            or args_dict.get("action_detail")
-            or ""
-        )
+        # 2. فحص تسريب البيانات DLP على جميع حقول النص (draft_text, body, message, text, ...)
+        raw_text = _extract_primary_text(args_dict)
         _, clean_text, dlp_warnings = dlp_scan(raw_text)
-
         all_warnings = (extra_warnings or []) + dlp_warnings
 
         # 3. بناء المعاينة البرمجية R-04
@@ -82,7 +101,7 @@ class HITLEngine:
             version=1,
             kind=tool.name,
             executor=tool.executor,
-            risk_tier=tool.risk_tier,
+            risk_tier=effective_tier,
             args_json=canonical_json(args_dict),
             args_hash=args_hash,
             preview_json=json.dumps(preview_data, ensure_ascii=False),
@@ -97,7 +116,6 @@ class HITLEngine:
         session.add(action)
         await session.flush()
 
-        # 5. تسجيل الحدث في سجل التدقيق R-16
         await append_audit_log(
             session=session,
             actor="agent",
@@ -106,7 +124,6 @@ class HITLEngine:
             details={"kind": action.kind, "risk_tier": action.risk_tier, "args_hash": args_hash},
         )
 
-        # 6. دفع بطاقة action_request للجوال عبر WebSocket
         request_payload = {
             "action_id": action.id,
             "version": action.version,
@@ -124,8 +141,6 @@ class HITLEngine:
             msg_type="action_request",
             payload=request_payload,
         )
-
-        await session.commit()
         return action
 
     @staticmethod
@@ -139,12 +154,14 @@ class HITLEngine:
         edited_text: str | None = None,
         biometric_ok: bool = False,
     ) -> Action:
-        """معالجة قرار المستخدم والتحقق الذري من الشروط وتنفيذ الإجراء (R-01..R-06)."""
+        """معالجة قرار المستخدم بقفل ذري في SQLite يمنع التنفيذ المزدوج (R-01..R-06)."""
+        if await is_kill_switch_active(session):
+            raise ValueError("النظام متوقف حالياً عبر زر الإيقاف الطارئ (R-17)")
+
         now = datetime.now(UTC)
         now_iso = now.isoformat()
 
-        # قفل واسترجاع الإجراء بشكل ذري
-        stmt = select(Action).where(Action.id == action_id).with_for_update()
+        stmt = select(Action).where(Action.id == action_id)
         result = await session.execute(stmt)
         action = result.scalar_one_or_none()
 
@@ -155,7 +172,11 @@ class HITLEngine:
             raise ValueError(f"Action is not pending approval (current status: {action.status})")
 
         if action.expires_at < now_iso:
-            action.status = "EXPIRED"
+            await session.execute(
+                update(Action)
+                .where(Action.id == action_id, Action.status == "PENDING_APPROVAL")
+                .values(status="EXPIRED")
+            )
             await session.commit()
             raise ValueError("Action approval expired (R-05)")
 
@@ -167,15 +188,38 @@ class HITLEngine:
                 "Arguments hash mismatch: action content was modified without review (R-05)"
             )
 
-        # شرط البصمة لأفعال المستوى الثالث T3 (R-12, D-8)
         if action.risk_tier == 3 and not biometric_ok:
             raise ValueError("Tier-3 actions strictly require biometric confirmation")
 
-        # حالة الرفض الصريح
-        if decision.upper() == "REJECT":
-            action.status = "REJECTED"
-            action.decided_at = now_iso
-            action.decided_by_device = device_id
+        # تحديد الحالة الانتقالية الذرية في SQLite (يمنع سباق الموافقة المزدوجة R-06)
+        is_reject = decision.upper() == "REJECT"
+        has_edit = (not is_reject) and (edited_text is not None and edited_text.strip() != "")
+        next_status = "REJECTED" if is_reject else ("SUPERSEDED" if has_edit else "APPROVED")
+
+        claim_res = await session.execute(
+            update(Action)
+            .where(
+                Action.id == action_id,
+                Action.status == "PENDING_APPROVAL",
+                Action.version == version,
+                Action.args_hash == args_hash,
+            )
+            .values(
+                status=next_status,
+                decided_at=now_iso,
+                decided_by_device=device_id,
+            )
+        )
+        if int(getattr(claim_res, "rowcount", 0) or 0) != 1:
+            await session.rollback()
+            raise ValueError("Action is no longer pending approval (concurrent decision R-06)")
+
+        # تحديث الكائن في الذاكرة ليتطابق مع الصف المحجوز ذرياً
+        action.status = next_status
+        action.decided_at = now_iso
+        action.decided_by_device = device_id
+
+        if is_reject:
             await append_audit_log(
                 session=session,
                 actor=f"user:{device_id}",
@@ -185,35 +229,34 @@ class HITLEngine:
             await session.commit()
             return action
 
-        # حالة التعديل النصي: إلغاء القديم وإنشاء نسخة جديدة version+1 (R-05)
-        if edited_text is not None and edited_text.strip() != "":
-            action.status = "SUPERSEDED"
+        if has_edit and edited_text is not None:
+            # فحص DLP على النص المعدّل وتحديث المعاينة وإعادة حساب التجزئة (R-05)
+            _, clean_edited, dlp_warnings = dlp_scan(edited_text)
             old_args = json.loads(action.args_json)
-            # تحديث حقل النص بالقيمة المعدلة
-            if "message" in old_args:
-                old_args["message"] = edited_text
-            elif "text" in old_args:
-                old_args["text"] = edited_text
+            new_args = _apply_edited_text(old_args, clean_edited or edited_text)
+            new_args_hash = compute_args_hash(new_args)
 
-            new_args_hash = compute_args_hash(old_args)
-            new_id = f"act_{uuid.uuid4().hex[:16]}"
-            new_idempotency = f"idem_{uuid.uuid4().hex[:16]}"
+            old_preview = json.loads(action.preview_json) if action.preview_json else {}
+            old_preview["draft_text"] = clean_edited or edited_text
+            existing_warnings = json.loads(action.warnings_json) if action.warnings_json else []
+            merged_warnings = list(dict.fromkeys(existing_warnings + dlp_warnings))
+            old_preview["warnings"] = merged_warnings
 
             new_action = Action(
-                id=new_id,
+                id=f"act_{uuid.uuid4().hex[:16]}",
                 version=action.version + 1,
                 supersedes_id=action.id,
                 kind=action.kind,
                 executor=action.executor,
                 risk_tier=action.risk_tier,
-                args_json=canonical_json(old_args),
+                args_json=canonical_json(new_args),
                 args_hash=new_args_hash,
-                preview_json=action.preview_json,
+                preview_json=json.dumps(old_preview, ensure_ascii=False),
                 origin_event_ids_json=action.origin_event_ids_json,
                 tainted=action.tainted,
-                warnings_json=action.warnings_json,
-                status="APPROVED",  # تعديل المستخدم يعد موافقة صريحة
-                idempotency_key=new_idempotency,
+                warnings_json=json.dumps(merged_warnings, ensure_ascii=False),
+                status="APPROVED",
+                idempotency_key=f"idem_{uuid.uuid4().hex[:16]}",
                 created_at=now_iso,
                 expires_at=action.expires_at,
                 decided_at=now_iso,
@@ -223,29 +266,38 @@ class HITLEngine:
             await session.flush()
             target_action = new_action
         else:
-            action.status = "APPROVED"
-            action.decided_at = now_iso
-            action.decided_by_device = device_id
             target_action = action
 
-        # التنفيذ (Executor Dispatch) - القاعدة R-01: التنفيذ فقط بعد APPROVED
         await HITLEngine._dispatch_execution(session, device_id, target_action)
         await session.commit()
         return target_action
 
     @staticmethod
     async def _dispatch_execution(session: AsyncSession, device_id: str, action: Action) -> None:
-        """إرسال أمر التنفيذ للجهاز أو تنفيذه محلياً على الخادم."""
+        """إرسال أمر التنفيذ للجهاز أو تنفيذه فعلياً على الخادم (بدون نجاح وهمي في الإنتاج)."""
         now_iso = datetime.now(UTC).isoformat()
-        action.status = "EXECUTING"
+        args_data = json.loads(action.args_json)
+
+        # معالجة خاصة للرسائل المجدولة: تبقى APPROVED ويُحدث Job ليرسلها في موعدها
+        if action.kind == "schedule_message":
+            await session.execute(
+                update(Job).where(Job.action_id == action.id).values(status="approved")
+            )
+            await append_audit_log(
+                session=session,
+                actor="server",
+                event="scheduled_message_approved_for_dispatch",
+                ref_id=action.id,
+            )
+            return
 
         if action.executor == "device":
-            # إرسال exec_command للجهاز
+            action.status = "EXECUTING"
             exec_payload = {
                 "action_id": action.id,
                 "version": action.version,
                 "kind": action.kind,
-                "args": json.loads(action.args_json),
+                "args": args_data,
             }
             await connection_manager.enqueue_and_send(
                 session=session,
@@ -259,19 +311,60 @@ class HITLEngine:
                 event="exec_command_dispatched_to_device",
                 ref_id=action.id,
             )
-        else:
-            # المنفذ على الخادم (للمرحلة 1: تجربة وهمية ناجحة)
+            return
+
+        # تنفيذ حقيقي لأدوات الخادم بعد الموافقة البشرية
+        if action.kind == "remember":
+            from app.core.agent.memory import remember
+
+            mem = await remember(
+                category=args_data.get("category", "fact"),
+                content=args_data.get("content", ""),
+                source="user_approved",
+                session=session,
+            )
             action.status = "EXECUTED"
             action.executed_at = now_iso
-            action.result_json = json.dumps(
-                {"ok": True, "detail": "Mock server execution succeeded"}
+            action.result_json = json.dumps({"ok": True, "memory_id": mem.id}, ensure_ascii=False)
+            await append_audit_log(
+                session=session,
+                actor="server",
+                event="server_action_executed",
+                ref_id=action.id,
+                details={"kind": action.kind, "memory_id": mem.id},
             )
+            return
+
+        is_test = "PYTEST_CURRENT_TEST" in os.environ or "pytest" in sys.modules
+        if is_test and action.kind.startswith("mock_"):
+            action.status = "EXECUTED"
+            action.executed_at = now_iso
+            action.result_json = json.dumps({"ok": True, "detail": "Test mock execution succeeded"})
             await append_audit_log(
                 session=session,
                 actor="server",
                 event="server_action_executed",
                 ref_id=action.id,
             )
+            return
+
+        # لا نجاح وهمي أبداً في الإنتاج: إذا لم يكن المزود الخارجي مربوطاً نُبلغ بفشل صريح ومفهوم
+        action.status = "FAILED"
+        action.executed_at = now_iso
+        action.result_json = json.dumps(
+            {
+                "ok": False,
+                "error": f"المنفذ الخارجي للأداة '{action.kind}' غير مربوط بعد. اربط الحساب من الإعدادات.",
+            },
+            ensure_ascii=False,
+        )
+        await append_audit_log(
+            session=session,
+            actor="server",
+            event="server_action_failed_unconfigured",
+            ref_id=action.id,
+            details={"kind": action.kind},
+        )
 
 
 hitl_engine = HITLEngine()

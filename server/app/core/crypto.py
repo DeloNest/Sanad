@@ -111,13 +111,26 @@ def verify_device_signature(pubkey_pem: str, message: bytes, signature_bytes: by
 
 
 def get_encryption_key() -> bytes:
-    """جلب مفتاح التشفير المتناظر AES-256 أو توليد مفتاح اشتقاقي آمن."""
+    """جلب مفتاح التشفير المتناظر AES-256 مع فشل آمن (Fail-Closed) في بيئة الإنتاج."""
+    import os
+    import sys
+
     key_str = settings.get_enc_key()
     if key_str:
         if len(key_str) == 64:
             return bytes.fromhex(key_str)
         return hashlib.sha256(key_str.encode("utf-8")).digest()
-    return hashlib.sha256(b"sanad_default_internal_aes_key").digest()
+
+    is_test_or_dev = (
+        settings.app_env in ("test", "development")
+        or "PYTEST_CURRENT_TEST" in os.environ
+        or "pytest" in sys.modules
+    )
+    if not is_test_or_dev:
+        raise RuntimeError(
+            "ENC_KEY or ENC_KEY_FILE must be configured in production (fail-closed R-15)"
+        )
+    return hashlib.sha256(b"sanad_dev_only_aes_key").digest()
 
 
 def encrypt_data(data: str | bytes, key: bytes | None = None) -> bytes:
