@@ -1,4 +1,4 @@
-name: Release APK for Obtainium
+name: Release All Platforms (Obtainium APK, Windows, Linux .deb, Docker)
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Tag name for release (e.g. v1.1.0)'
+        description: 'Tag name for release (e.g. v2.0.0)'
         required: true
-        default: 'v1.1.0'
+        default: 'v2.0.0'
 
 permissions:
   contents: write
@@ -21,6 +21,19 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      - name: Set up Node.js 22 & Build Web PWA
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build Web PWA
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -28,46 +41,78 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
-      - name: Make Gradle Wrapper Executable
-        run: chmod +x android/gradlew
-
-      - name: Build Android APK
+      - name: Build Android APK (Obtainium-compatible)
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon
 
-      - name: Prepare Release Artifacts
+      - name: Build Linux .deb Package & Platform Bundles
         id: prep
         run: |
           TAG="${{ github.ref_name }}"
           if [ -z "$TAG" ] || [[ "$TAG" != v* ]]; then
             TAG="${{ github.event.inputs.tag_name }}"
           fi
+          VER="${TAG#v}"
           echo "TAG=$TAG" >> $GITHUB_OUTPUT
+          echo "VER=$VER" >> $GITHUB_OUTPUT
+
           mkdir -p release-artifacts
+
+          # 1. Android APK (Obtainium)
           cp android/app/build/outputs/apk/debug/app-debug.apk release-artifacts/Sanad.apk
           cp android/app/build/outputs/apk/debug/app-debug.apk release-artifacts/Sanad-${TAG}.apk
 
-      - name: Create GitHub Release with APK
+          # 2. Windows Bundle (.zip)
+          mkdir -p /tmp/sanad-win
+          cp -r server /tmp/sanad-win/server
+          rm -rf /tmp/sanad-win/server/.venv /tmp/sanad-win/server/data /tmp/sanad-win/server/.pytest_cache
+          mkdir -p /tmp/sanad-win/web
+          cp -r web/dist /tmp/sanad-win/web/dist
+          mkdir -p /tmp/sanad-win/installers
+          cp -r installers/windows /tmp/sanad-win/installers/windows
+          mkdir -p /tmp/sanad-win/scripts
+          cp scripts/safe_update.py /tmp/sanad-win/scripts/safe_update.py
+          (cd /tmp/sanad-win && zip -r "$GITHUB_WORKSPACE/release-artifacts/Sanad-windows-${TAG}.zip" .)
+
+          # 3. Linux .deb Package + Tarball
+          chmod +x installers/linux/build_deb.sh installers/linux/install.sh installers/linux/update.sh
+          sed -i "s/VERSION=\"2.0.0\"/VERSION=\"${VER}\"/" installers/linux/build_deb.sh
+          bash installers/linux/build_deb.sh
+          cp "sanad_${VER}_all.deb" "release-artifacts/sanad_${VER}_all.deb"
+          tar -czf "release-artifacts/Sanad-linux-${TAG}.tar.gz" server web/dist installers/linux scripts/safe_update.py scripts/backup.sh scripts/restore.sh
+
+      - name: Publish Unified GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.prep.outputs.TAG }}
           name: Sanad ${{ steps.prep.outputs.TAG }}
           body: |
-            ## 📱 تحديث تطبيق سند (Sanad AI Secretary)
-            
-            - **الإصدار:** `${{ steps.prep.outputs.TAG }}`
-            - **التوافق:** متوافق مع التحديث التلقائي عبر **Obtainium**.
-            
-            ### 📥 التثبيت عبر Obtainium:
-            1. أضف رابط المستودع في تطبيق Obtainium:
-               `https://github.com/${{ github.repository }}`
-            2. سيتم جلب ملف `Sanad.apk` وتحديثه تلقائياً عند أي إصدار جديد.
-            
-            ### الملفات المرفقة:
-            - `Sanad.apk` (التطبيق الرئيسي المباشر)
-            - `Sanad-${{ steps.prep.outputs.TAG }}.apk` (نسخة موسومة برقم الإصدار)
+            ## 🚀 إصدار سند الرسمي `${{ steps.prep.outputs.TAG }}`
+
+            إصدار موحد قابل للتحديث التلقائي على جميع المنصات:
+
+            ### 📱 أندرويد (Obtainium)
+            - أضف المستودع في Obtainium: `https://github.com/${{ github.repository }}`
+            - يجلب `Sanad.apk` تلقائياً عند كل إصدار.
+
+            ### 🪟 ويندوز (بدون Docker)
+            - للتثبيت الجديد: فك ضغط `Sanad-windows-${{ steps.prep.outputs.TAG }}.zip` وشغّل `installers\windows\install.ps1`.
+            - للتحديث التلقائي مع نسخ احتياطي: شغّل `update.ps1` أو من أيقونة شريط المهام (**تحديث سند**).
+
+            ### 🐧 خادم لينكس (`systemd` / `.deb`)
+            - للتثبيت: `sudo dpkg -i sanad_${{ steps.prep.outputs.VER }}_all.deb`
+            - للتحديث الآمن: `bash installers/linux/update.sh`
+
+            ### 🐳 Docker / CasaOS / ZimaOS (`amd64` + `arm64`)
+            - الصورة الرسمية: `ghcr.io/${{ github.repository_owner }}/sanad-core:latest`
+            - للتحديث: `docker compose pull && docker compose up -d` (أو تلقائياً عبر Watchtower).
           draft: false
           prerelease: false
           files: |
             release-artifacts/Sanad.apk
             release-artifacts/Sanad-${{ steps.prep.outputs.TAG }}.apk
+            release-artifacts/Sanad-windows-${{ steps.prep.outputs.TAG }}.zip
+            release-artifacts/sanad_${{ steps.prep.outputs.VER }}_all.deb
+            release-artifacts/Sanad-linux-${{ steps.prep.outputs.TAG }}.tar.gz

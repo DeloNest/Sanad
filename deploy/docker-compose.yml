@@ -2,9 +2,12 @@ name: sanad
 
 services:
   core:
+    image: ghcr.io/iwled/sanad-core:latest
     build:
-      context: ../server
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: server/Dockerfile
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
     environment:
       EMBEDDED_WORKER: "true"

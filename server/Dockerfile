@@ -1,40 +1,47 @@
 # syntax=docker/dockerfile:1
+FROM node:22-slim AS web-builder
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
 FROM ghcr.io/astral-sh/uv:0.13.8 AS uv
 
 FROM python:3.12-slim AS builder
-
 WORKDIR /app
 COPY --from=uv /uv /uvx /bin/
 
 ENV UV_COMPILE_BYTECODE=1
 ENV UV_LINK_MODE=copy
 
-COPY pyproject.toml uv.lock README.md ./
+COPY server/pyproject.toml server/uv.lock server/README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-COPY app ./app
+COPY server/app ./app
 RUN uv sync --frozen --no-dev
 
 FROM python:3.12-slim AS runner
-
 WORKDIR /app
 
-# إنشاء مستخدم غير ميزة (Rule 13.4)
 RUN groupadd -g 10001 secretary && \
     useradd -u 10001 -g secretary -s /bin/false -m secretary && \
-    mkdir -p /data /exports /tmp && \
-    chown -R 10001:10001 /data /exports /tmp
+    mkdir -p /data /exports /tmp /web/dist && \
+    chown -R 10001:10001 /data /exports /tmp /web
 
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/app /app/app
-COPY alembic.ini /app/
-COPY alembic /app/alembic/
-COPY config /app/config/
+COPY --from=web-builder /web/dist /web/dist
+COPY server/alembic.ini /app/
+COPY server/alembic /app/alembic/
+COPY server/config /app/config/
 
 ENV PATH="/app/.venv/bin:$PATH"
 ENV PYTHONUNBUFFERED=1
+ENV EMBEDDED_WORKER=true
+ENV AUTO_INIT_DB=true
 
 USER 10001:10001
 
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

@@ -39,12 +39,22 @@ def main() -> None:
         def open_ui(_icon: object, _item: object) -> None:
             webbrowser.open("http://127.0.0.1:8000")
 
+        def run_update(_icon: object, _item: object) -> None:
+            upd = Path(__file__).resolve().parent / "update.ps1"
+            if upd.is_file():
+                subprocess.Popen(
+                    ["powershell.exe", "-ExecutionPolicy", "Bypass", "-File", str(upd)]
+                )
+            else:
+                webbrowser.open("https://github.com/IWLED/Sanad/releases/latest")
+
         def quit_app(icon: object, _item: object) -> None:
             proc.terminate()
             icon.stop()  # type: ignore[attr-defined]
 
         menu = pystray.Menu(
             pystray.MenuItem("فتح واجهة سند", open_ui, default=True),
+            pystray.MenuItem("تحديث سند (GitHub)", run_update),
             pystray.MenuItem("إيقاف سند", quit_app),
         )
         icon = pystray.Icon("Sanad", img, "سند — المساعد الشخصي الذكي", menu)
