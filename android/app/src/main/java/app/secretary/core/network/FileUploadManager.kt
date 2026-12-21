@@ -6,11 +6,14 @@ import android.provider.OpenableColumns
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
+import okio.BufferedSink
+import okio.source
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -24,6 +27,7 @@ data class UploadedFileMeta(
 
 object FileUploadManager {
     private const val TAG = "FileUploadManager"
+    private const val MAX_FILE_BYTES = 50L * 1024L * 1024L
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -40,7 +44,7 @@ object FileUploadManager {
         try {
             val contentResolver = context.contentResolver
             var filename = "attachment"
-            var size = 0L
+            var size = -1L
 
             contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                 val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -51,16 +55,27 @@ object FileUploadManager {
                 }
             }
 
-            val mimeType = contentResolver.getType(uri) ?: "application/octet-stream"
-            val inputStream = contentResolver.openInputStream(uri)
-                ?: return@withContext Result.failure(IllegalStateException("تعذر فتح الملف المختار"))
+            if (size > MAX_FILE_BYTES) {
+                return@withContext Result.failure(IllegalArgumentException("حجم الملف يتجاوز الحد الأقصى (50MB)"))
+            }
 
-            val bytes = inputStream.use { it.readBytes() }
-            val requestBody = bytes.toRequestBody(mimeType.toMediaTypeOrNull())
+            val mimeType = contentResolver.getType(uri) ?: "application/octet-stream"
+            val mediaType = mimeType.toMediaTypeOrNull()
+
+            // البث المباشر للملف دون تحميله كاملاً في RAM (منع OutOfMemoryError)
+            val streamingBody = object : RequestBody() {
+                override fun contentType(): MediaType? = mediaType
+                override fun contentLength(): Long = size
+                override fun writeTo(sink: BufferedSink) {
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        sink.writeAll(stream.source())
+                    } ?: throw IllegalStateException("تعذر فتح الملف المختار")
+                }
+            }
 
             val multipartBody = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
-                .addFormDataPart("file", filename, requestBody)
+                .addFormDataPart("file", filename, streamingBody)
                 .build()
 
             val request = Request.Builder()
@@ -69,24 +84,23 @@ object FileUploadManager {
                 .post(multipartBody)
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            val bodyString = response.body?.string() ?: ""
+            httpClient.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string() ?: ""
+                if (!response.isSuccessful) {
+                    Log.e(TAG, "File upload failed with code ${response.code}: $bodyString")
+                    return@withContext Result.failure(Exception("فشل رفع الملف (${response.code})"))
+                }
 
-            if (!response.isSuccessful) {
-                Log.e(TAG, "File upload failed with code ${response.code}: $bodyString")
-                return@withContext Result.failure(Exception("فشل رفع الملف (${response.code})"))
+                val json = JSONObject(bodyString)
+                val meta = UploadedFileMeta(
+                    fileId = json.getString("file_id"),
+                    filename = json.getString("filename"),
+                    sizeBytes = json.getLong("size_bytes"),
+                    mimeType = json.getString("mime_type"),
+                    extractedText = if (json.has("extracted_text") && !json.isNull("extracted_text")) json.getString("extracted_text") else null
+                )
+                Result.success(meta)
             }
-
-            val json = JSONObject(bodyString)
-            val meta = UploadedFileMeta(
-                fileId = json.getString("file_id"),
-                filename = json.getString("filename"),
-                sizeBytes = json.getLong("size_bytes"),
-                mimeType = json.getString("mime_type"),
-                extractedText = if (json.has("extracted_text") && !json.isNull("extracted_text")) json.getString("extracted_text") else null
-            )
-
-            Result.success(meta)
         } catch (e: Exception) {
             Log.e(TAG, "Exception during file upload", e)
             Result.failure(e)

@@ -1,0 +1,96 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+[data-theme='light'] {
+  --s-bg: #FAFAF7;
+  --s-surface: #FFFFFF;
+  --s-subtle: #F4F3EE;
+  --s-text: #1F1E1C;
+  --s-secondary: #6B6964;
+  --s-border: #E5E3DD;
+  --s-border-strong: #CFCBC2;
+  --s-accent: #1F1E1C;
+  --s-accent-on: #FAFAF7;
+  --s-danger: #B42318;
+  --s-danger-bg: #FEF3F2;
+  --s-danger-border: #FECDCA;
+  --s-success: #067647;
+  --s-success-bg: #ECFDF3;
+  --s-success-border: #ABEFC6;
+  --s-warning: #B54708;
+  --s-warning-bg: #FFFAEB;
+  --s-warning-border: #FEDF89;
+}
+
+[data-theme='dark'] {
+  --s-bg: #1C1B19;
+  --s-surface: #262522;
+  --s-subtle: #2E2C28;
+  --s-text: #EDEBE6;
+  --s-secondary: #A19E97;
+  --s-border: #383632;
+  --s-border-strong: #4E4B45;
+  --s-accent: #EDEBE6;
+  --s-accent-on: #1C1B19;
+  --s-danger: #F97066;
+  --s-danger-bg: #2D1A19;
+  --s-danger-border: #5A2825;
+  --s-success: #47CD89;
+  --s-success-bg: #162920;
+  --s-success-border: #234937;
+  --s-warning: #FDB022;
+  --s-warning-bg: #2C2314;
+  --s-warning-border: #543F1A;
+}
+
+body {
+  font-family: 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  line-height: 1.7;
+  background-color: var(--s-bg);
+  color: var(--s-text);
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+.surface { background-color: var(--s-surface); }
+.subtle { background-color: var(--s-subtle); }
+.text-sec { color: var(--s-secondary); }
+.border-s { border-color: var(--s-border); }
+
+.btn-primary {
+  background-color: var(--s-accent);
+  color: var(--s-accent-on);
+  border: 1px solid var(--s-accent);
+}
+.btn-primary:hover { opacity: 0.9; }
+.btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.btn-secondary {
+  background-color: var(--s-surface);
+  color: var(--s-text);
+  border: 1px solid var(--s-border-strong);
+}
+.btn-secondary:hover { background-color: var(--s-subtle); }
+
+.btn-danger {
+  background-color: var(--s-danger-bg);
+  color: var(--s-danger);
+  border: 1px solid var(--s-danger-border);
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--s-accent);
+  outline-offset: 2px;
+}
+
+.reading-col {
+  max-width: 720px;
+  margin-inline: auto;
+  width: 100%;
+}

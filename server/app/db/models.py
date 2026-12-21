@@ -426,3 +426,37 @@ class EncryptedSecret(Base):
     value_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     scope: Mapped[str] = mapped_column(String, default="executor", nullable=False)
     updated_at: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class SkillProposal(Base):
+    """المهارات المقترحة من المهام الناجحة — لا تُحفظ ولا تُفعّل إلا بموافقة المستخدم الصريحة."""
+
+    __tablename__ = "skill_proposals"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    steps_json: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(String, default="task_success", nullable=False)
+    status: Mapped[str] = mapped_column(
+        String,
+        CheckConstraint("status IN ('PENDING_APPROVAL','APPROVED','REJECTED')"),
+        default="PENDING_APPROVAL",
+        nullable=False,
+    )
+    created_at: Mapped[str] = mapped_column(String, nullable=False)
+    approved_at: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class BrowserAuditStep(Base):
+    """سجل تدقيق لكل خطوة ينفذها متصفح سند الخاص."""
+
+    __tablename__ = "browser_audit_steps"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String, nullable=False)
+    actor: Mapped[str] = mapped_column(String, nullable=False)  # agent | human_takeover
+    action: Mapped[str] = mapped_column(String, nullable=False)
+    url: Mapped[str] = mapped_column(String, nullable=False)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ts: Mapped[str] = mapped_column(String, nullable=False)

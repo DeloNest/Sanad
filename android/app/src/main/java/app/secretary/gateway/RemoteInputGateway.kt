@@ -26,6 +26,12 @@ object RemoteInputGateway {
         }
     }
 
+    fun removeAction(key: String) {
+        synchronized(activeActions) {
+            activeActions.remove(key)
+        }
+    }
+
     fun sendReply(context: Context, key: String, replyText: String): Boolean {
         val action = synchronized(activeActions) {
             activeActions[key]

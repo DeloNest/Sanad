@@ -7,6 +7,10 @@ import android.util.Log
 import app.secretary.gateway.RemoteInputGateway
 import app.secretary.outbox.OutboxDbHelper
 import app.secretary.outbox.OutboxSyncWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -15,10 +19,11 @@ import java.util.TimeZone
 
 class NotificationCollectorService : NotificationListenerService() {
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     companion object {
         private const val TAG = "NotificationCollector"
 
-        // حزم معفاة ومستبعدة (مثل إشعارات تطبيق سند نفسه)
         private val IGNORED_PACKAGES = setOf(
             "app.secretary",
             "android",
@@ -26,18 +31,55 @@ class NotificationCollectorService : NotificationListenerService() {
         )
     }
 
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        // إعادة فهرسة الإشعارات النشطة لتمكين RemoteInput بعد إعادة تشغيل الخدمة
+        serviceScope.launch {
+            try {
+                activeNotifications?.forEach { sbn ->
+                    registerReplyActionIfAny(sbn)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to re-index active notifications", e)
+            }
+        }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        super.onNotificationRemoved(sbn)
+        if (sbn == null) return
+        val threadKey = "${sbn.packageName}:${sbn.id}"
+        RemoteInputGateway.removeAction(threadKey)
+        RemoteInputGateway.removeAction(sbn.key)
+    }
+
+    private fun registerReplyActionIfAny(sbn: StatusBarNotification): Boolean {
+        val notification = sbn.notification ?: return false
+        val actions = notification.actions ?: return false
+        val threadKey = "${sbn.packageName}:${sbn.id}"
+        for (action in actions) {
+            if (action.remoteInputs != null && action.remoteInputs.isNotEmpty()) {
+                RemoteInputGateway.registerAction(threadKey, action)
+                RemoteInputGateway.registerAction(sbn.key, action)
+                return true
+            }
+        }
+        return false
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
         if (sbn == null) return
 
         val pkg = sbn.packageName
-        if (IGNORED_PACKAGES.contains(pkg)) {
-            return
-        }
+        if (IGNORED_PACKAGES.contains(pkg)) return
 
         val notification = sbn.notification ?: return
-        val extras = notification.extras ?: return
+        // استبعاد إشعارات الملخص الجماعي والإشعارات المستمرة (مثل مشغل الموسيقى والـ VPN)
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
 
+        val extras = notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
@@ -45,25 +87,10 @@ class NotificationCollectorService : NotificationListenerService() {
         val isGroup = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
 
         val content = if (!bigText.isNullOrEmpty()) bigText else text
-        if (content.isEmpty() && title.isEmpty()) {
-            return
-        }
+        if (content.isEmpty() && title.isEmpty()) return
 
-        // البحث عن إجراء الرد (RemoteInput)
-        var replyCapable = false
-        val actions = notification.actions
         val threadKey = "$pkg:${sbn.id}"
-
-        if (actions != null) {
-            for (action in actions) {
-                if (action.remoteInputs != null && action.remoteInputs.isNotEmpty()) {
-                    RemoteInputGateway.registerAction(threadKey, action)
-                    RemoteInputGateway.registerAction(sbn.key, action)
-                    replyCapable = true
-                    break
-                }
-            }
-        }
+        val replyCapable = registerReplyActionIfAny(sbn)
 
         val df = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
         df.timeZone = TimeZone.getTimeZone("UTC")
@@ -85,15 +112,18 @@ class NotificationCollectorService : NotificationListenerService() {
             put("occurred_at", occurredAt)
         }
 
-        try {
-            val db = OutboxDbHelper.getInstance(this)
-            val rowId = db.enqueueEvent("notification", externalId, payload)
-            if (rowId != -1L) {
-                Log.d(TAG, "Enqueued notification from $pkg: $title")
-                OutboxSyncWorker.enqueueImmediateSync(this)
+        // كتابة SQLite في خيط خلفي IO (عدم حجب الـ Main Thread)
+        serviceScope.launch {
+            try {
+                val db = OutboxDbHelper.getInstance(applicationContext)
+                val rowId = db.enqueueEvent("notification", externalId, payload)
+                if (rowId != -1L) {
+                    Log.d(TAG, "Enqueued notification from $pkg")
+                    OutboxSyncWorker.enqueueImmediateSync(applicationContext)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to enqueue notification event", e)
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to enqueue notification event", e)
         }
     }
 }

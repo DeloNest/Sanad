@@ -119,7 +119,15 @@ class MainActivity : FragmentActivity() {
                         var showServerDetailsDialog by remember { mutableStateOf(false) }
                         val wsClient = activeWsClient
 
-                        if (wsClient != null) {
+                        if (showPoliciesScreen) {
+                            val serverUrl = SessionManager.getServerUrl(this)
+                            val token = SessionManager.getAccessToken(this) ?: ""
+                            PoliciesScreen(
+                                serverUrl = serverUrl,
+                                token = token,
+                                onBack = { showPoliciesScreen = false }
+                            )
+                        } else if (wsClient != null) {
                             ChatScreen(
                                 wsClient = wsClient,
                                 onBack = {
@@ -157,14 +165,6 @@ class MainActivity : FragmentActivity() {
                                     }
                                 )
                             }
-                        } else if (showPoliciesScreen) {
-                            val serverUrl = SessionManager.getServerUrl(this)
-                            val token = SessionManager.getAccessToken(this) ?: ""
-                            PoliciesScreen(
-                                serverUrl = serverUrl,
-                                token = token,
-                                onBack = { showPoliciesScreen = false }
-                            )
                         } else {
                             PairingScreen(
                                 savedServerUrl = SessionManager.getServerUrl(this),
@@ -689,7 +689,7 @@ fun ServerInfoDialog(
     onUnpair: () -> Unit
 ) {
     val context = LocalContext.current
-    val currentVersion = "1.1.0"
+    val currentVersion = "2.0.0"
     val repoUrl = "https://github.com/IWLED/Sanad"
 
     AlertDialog(
@@ -722,7 +722,7 @@ fun ServerInfoDialog(
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
-                        val obtainiumUri = android.net.Uri.parse("obtainium://app/$repoUrl")
+                        val obtainiumUri = android.net.Uri.parse("obtainium://add/$repoUrl")
                         val webUri = android.net.Uri.parse("$repoUrl/releases")
                         try {
                             val intent = Intent(Intent.ACTION_VIEW, obtainiumUri)

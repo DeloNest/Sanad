@@ -1,11 +1,15 @@
-name: secretary
+name: sanad
 
 services:
-  api:
+  core:
     build:
       context: ../server
       dockerfile: Dockerfile
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+    environment:
+      EMBEDDED_WORKER: "true"
+      AUTO_INIT_DB: "true"
+      BROWSER_WS_ENDPOINT: "ws://browser:3000"
     env_file: [.env]
     ports:
       - "8000:8000"
@@ -13,43 +17,36 @@ services:
     volumes:
       - data:/data
       - exports:/exports
+      - ../web/dist:/web/dist:ro
     user: "10001:10001"
     read_only: true
     tmpfs: ["/tmp"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz')"]
       interval: 30s
       timeout: 5s
       retries: 3
     restart: unless-stopped
     networks: [internal]
 
-  worker:
-    build:
-      context: ../server
-      dockerfile: Dockerfile
-    command: ["python", "-m", "app.workers.run"]
-    env_file: [.env]
-    secrets: [jwt_signing_key, enc_key, fcm_service_account, llm_key_a, llm_key_b, pepper]
+  # حاوية المتصفح المعزولة (Playwright Chromium بملف دائم منفصل تماماً عن جهازك)
+  browser:
+    image: mcr.microsoft.com/playwright/python:v1.51.0-noble
+    command: ["npx", "-y", "playwright@1.51.0", "run-server", "--port", "3000", "--host", "0.0.0.0"]
     volumes:
-      - data:/data
-      - exports:/exports
-    user: "10001:10001"
-    read_only: true
-    tmpfs: ["/tmp"]
+      - browser_profile:/profile
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    shm_size: "1gb"
     restart: unless-stopped
-    depends_on:
-      api:
-        condition: service_healthy
     networks: [internal]
 
 volumes:
   data:
   exports:
+  browser_profile:
 
 networks:
   internal:

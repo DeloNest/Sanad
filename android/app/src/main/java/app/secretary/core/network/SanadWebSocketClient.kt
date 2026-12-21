@@ -6,6 +6,7 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -109,8 +110,11 @@ class SanadWebSocketClient(
 
     private var webSocket: WebSocket? = null
     private var pingJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var manualDisconnect = false
+    private var reconnectAttempt = 0
     private var lastSeq: Long = 0
-    private val coroutineScope = CoroutineScope(Dispatchers.IO)
+    private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _connectionStatus = MutableStateFlow(ConnectionStatus.DISCONNECTED)
     val connectionStatus: StateFlow<ConnectionStatus> = _connectionStatus.asStateFlow()
@@ -119,7 +123,9 @@ class SanadWebSocketClient(
     val events: SharedFlow<ServerWsEvent> = _events.asSharedFlow()
 
     fun connect() {
-        if (_connectionStatus.value == ConnectionStatus.CONNECTED) return
+        if (_connectionStatus.value == ConnectionStatus.CONNECTED || _connectionStatus.value == ConnectionStatus.CONNECTING) return
+        manualDisconnect = false
+        reconnectJob?.cancel()
         _connectionStatus.value = ConnectionStatus.CONNECTING
 
         val wsUrl = if (serverUrl.startsWith("https://")) {
@@ -134,6 +140,7 @@ class SanadWebSocketClient(
         webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 Log.i(TAG, "WebSocket connected successfully")
+                reconnectAttempt = 0
                 _connectionStatus.value = ConnectionStatus.CONNECTED
                 sendHello()
                 startPingTimer()
@@ -151,23 +158,42 @@ class SanadWebSocketClient(
                 Log.w(TAG, "WebSocket closing code=$code reason=$reason")
                 _connectionStatus.value = ConnectionStatus.DISCONNECTED
                 stopPingTimer()
+                scheduleReconnect()
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 Log.i(TAG, "WebSocket closed")
                 _connectionStatus.value = ConnectionStatus.DISCONNECTED
                 stopPingTimer()
+                scheduleReconnect()
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.e(TAG, "WebSocket connection failed: ${t.message}", t)
                 _connectionStatus.value = ConnectionStatus.DISCONNECTED
                 stopPingTimer()
+                scheduleReconnect()
             }
         })
     }
 
+    private fun scheduleReconnect() {
+        if (manualDisconnect) return
+        if (reconnectJob?.isActive == true) return
+        reconnectAttempt++
+        val delayMs = (1000L * (1L shl reconnectAttempt.coerceAtMost(5))).coerceAtMost(30_000L)
+        reconnectJob = coroutineScope.launch {
+            delay(delayMs)
+            if (!manualDisconnect && _connectionStatus.value == ConnectionStatus.DISCONNECTED) {
+                connect()
+            }
+        }
+    }
+
     fun disconnect() {
+        manualDisconnect = true
+        reconnectJob?.cancel()
+        reconnectJob = null
         stopPingTimer()
         webSocket?.close(1000, "User disconnected")
         webSocket = null

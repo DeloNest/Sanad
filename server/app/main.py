@@ -9,6 +9,8 @@ from fastapi import FastAPI
 from app.api.audio import router as audio_router
 from app.api.auth import router as auth_router
 from app.api.briefings import router as briefings_router
+from app.api.browser import router as browser_router
+from app.api.channels import router as channels_router
 from app.api.contacts import router as contacts_router
 from app.api.files import router as files_router
 from app.api.health import router as health_router
@@ -16,10 +18,12 @@ from app.api.ingest import router as ingest_router
 from app.api.pairing import router as pairing_router
 from app.api.policies import router as policies_router
 from app.api.security import router as security_router
+from app.api.workspace import router as workspace_router
 from app.api.ws import router as ws_router
 from app.config import settings
 from app.core.agent.loop import agent_runner
 from app.core.audio.stt import stt_provider
+from app.core.browser.service import browser_service
 from app.core.queue.manager import task_queue
 from app.core.safety.logging_filter import configure_logging, logger
 from app.core.ws.dispatcher import dispatcher
@@ -117,6 +121,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             scheduler.shutdown(wait=False)
         await task_queue.stop()
         dispatcher.stop()
+        await browser_service.stop()
         await agent_runner.llm.aclose()
         await stt_provider.aclose()
         logger.info("sanad_core_shutdown")
@@ -139,6 +144,9 @@ def create_app() -> FastAPI:
     app.include_router(contacts_router)
     app.include_router(policies_router)
     app.include_router(security_router)
+    app.include_router(workspace_router)
+    app.include_router(browser_router)
+    app.include_router(channels_router)
     app.include_router(briefings_router)
     app.include_router(audio_router)
     app.include_router(files_router)

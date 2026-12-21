@@ -182,9 +182,13 @@ fun PoliciesScreen(
                                 Switch(
                                     checked = item.monitor,
                                     onCheckedChange = { checked ->
-                                        item.monitor = checked
-                                        coroutineScope.launch {
-                                            updateAppPolicy(serverUrl, token, item)
+                                        val idx = policies.indexOfFirst { it.package_name == item.package_name }
+                                        if (idx >= 0) {
+                                            val updated = item.copy(monitor = checked)
+                                            policies[idx] = updated
+                                            coroutineScope.launch {
+                                                updateAppPolicy(serverUrl, token, updated)
+                                            }
                                         }
                                     }
                                 )
@@ -216,9 +220,13 @@ fun PoliciesScreen(
                                     checked = item.allow_reply,
                                     enabled = item.monitor,
                                     onCheckedChange = { checked ->
-                                        item.allow_reply = checked
-                                        coroutineScope.launch {
-                                            updateAppPolicy(serverUrl, token, item)
+                                        val idx = policies.indexOfFirst { it.package_name == item.package_name }
+                                        if (idx >= 0) {
+                                            val updated = item.copy(allow_reply = checked)
+                                            policies[idx] = updated
+                                            coroutineScope.launch {
+                                                updateAppPolicy(serverUrl, token, updated)
+                                            }
                                         }
                                     }
                                 )

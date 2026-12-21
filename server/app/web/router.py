@@ -352,6 +352,38 @@ async def download_apk() -> FileResponse:
 
 
 @router.get("/", response_class=HTMLResponse)
-async def serve_dashboard() -> str:
-    """الصفحة الرئيسية للوحة تحكم سند التنفيذية المركزية (Material Design 3)."""
-    return get_dashboard_html()
+async def serve_dashboard() -> HTMLResponse:
+    """تقديم واجهة سند PWA المبنية محلياً من web/dist مع التراجع الآمن إن لم تُبنَ بعد."""
+    dist_index = Path(__file__).resolve().parents[3] / "web" / "dist" / "index.html"
+    if dist_index.is_file():
+        return HTMLResponse(content=dist_index.read_text(encoding="utf-8"))
+    return HTMLResponse(content=get_dashboard_html())
+
+
+@router.get("/manifest.json")
+async def serve_manifest() -> FileResponse:
+    p = Path(__file__).resolve().parents[3] / "web" / "dist" / "manifest.json"
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail="manifest not built")
+    return FileResponse(str(p), media_type="application/manifest+json")
+
+
+@router.get("/sw.js")
+async def serve_sw() -> FileResponse:
+    p = Path(__file__).resolve().parents[3] / "web" / "dist" / "sw.js"
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail="sw not built")
+    return FileResponse(str(p), media_type="application/javascript")
+
+
+@router.get("/assets/{asset_path:path}")
+async def serve_web_assets(asset_path: str) -> FileResponse:
+    assets_root = (Path(__file__).resolve().parents[3] / "web" / "dist" / "assets").resolve()
+    target = (assets_root / asset_path).resolve()
+    try:
+        target.relative_to(assets_root)
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail="Forbidden") from e
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Asset not found")
+    return FileResponse(str(target))

@@ -271,7 +271,7 @@ fun HitlCard(
 
                         Button(
                             onClick = {
-                                val textToSend = if (isEditing) editedDraft else null
+                                val textToSend = if (editedDraft != preview.draftText) editedDraft else null
                                 onApprove(actionRequest.actionId, actionRequest.version, actionRequest.argsHash, textToSend)
                             },
                             shape = MaterialTheme.shapes.small

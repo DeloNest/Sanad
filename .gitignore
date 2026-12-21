@@ -82,3 +82,6 @@ Thumbs.db
 # --- Logs ---
 *.log
 logs/
+
+# --- Web Frontend ---
+web/node_modules/

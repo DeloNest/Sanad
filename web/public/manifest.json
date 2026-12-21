@@ -1,0 +1,11 @@
+{
+  "name": "سند — المساعد الشخصي الذكي",
+  "short_name": "سند",
+  "start_url": "/",
+  "display": "standalone",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#FAFAF7",
+  "theme_color": "#1F1E1C",
+  "icons": []
+}

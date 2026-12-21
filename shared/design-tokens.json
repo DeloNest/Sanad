@@ -1,0 +1,95 @@
+{
+  "$schema": "https://sanad.local/schemas/design-tokens.v1.json",
+  "meta": {
+    "name": "Sanad Quiet Editorial Design System",
+    "version": "2.0.0",
+    "direction": "rtl",
+    "principles": [
+      "no-gradients",
+      "no-glow",
+      "no-glassmorphism",
+      "no-ai-purple",
+      "no-sparkle-icons",
+      "no-emoji-icons",
+      "neutral-accent-is-text",
+      "semantic-color-for-status-only"
+    ]
+  },
+  "color": {
+    "light": {
+      "bg": "#FAFAF7",
+      "surface": "#FFFFFF",
+      "surfaceSubtle": "#F4F3EE",
+      "textPrimary": "#1F1E1C",
+      "textSecondary": "#6B6964",
+      "border": "#E5E3DD",
+      "borderStrong": "#CFCBC2",
+      "accent": "#1F1E1C",
+      "accentOn": "#FAFAF7",
+      "danger": "#B42318",
+      "dangerBg": "#FEF3F2",
+      "dangerBorder": "#FECDCA",
+      "success": "#067647",
+      "successBg": "#ECFDF3",
+      "successBorder": "#ABEFC6",
+      "warning": "#B54708",
+      "warningBg": "#FFFAEB",
+      "warningBorder": "#FEDF89"
+    },
+    "dark": {
+      "bg": "#1C1B19",
+      "surface": "#262522",
+      "surfaceSubtle": "#2E2C28",
+      "textPrimary": "#EDEBE6",
+      "textSecondary": "#A19E97",
+      "border": "#383632",
+      "borderStrong": "#4E4B45",
+      "accent": "#EDEBE6",
+      "accentOn": "#1C1B19",
+      "danger": "#F97066",
+      "dangerBg": "#2D1A19",
+      "dangerBorder": "#5A2825",
+      "success": "#47CD89",
+      "successBg": "#162920",
+      "successBorder": "#234937",
+      "warning": "#FDB022",
+      "warningBg": "#2C2314",
+      "warningBorder": "#543F1A"
+    }
+  },
+  "typography": {
+    "fontFamilyArabic": "'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif",
+    "fontFamilyMono": "'IBM Plex Mono', ui-monospace, monospace",
+    "baseSizePx": 16,
+    "lineHeight": 1.7,
+    "scale": {
+      "xs": { "sizePx": 12, "lineHeight": 1.5, "weight": 500 },
+      "sm": { "sizePx": 14, "lineHeight": 1.6, "weight": 400 },
+      "base": { "sizePx": 16, "lineHeight": 1.7, "weight": 400 },
+      "lg": { "sizePx": 18, "lineHeight": 1.5, "weight": 600 },
+      "xl": { "sizePx": 22, "lineHeight": 1.4, "weight": 600 }
+    }
+  },
+  "layout": {
+    "readingColumnMaxPx": 720,
+    "sidebarWidthPx": 248,
+    "radius": {
+      "sm": 6,
+      "md": 10,
+      "lg": 14,
+      "pill": 999
+    },
+    "spacing": {
+      "xs": 4,
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "xl": 32
+    }
+  },
+  "motion": {
+    "fastMs": 120,
+    "normalMs": 180,
+    "easing": "cubic-bezier(0.2, 0, 0, 1)"
+  }
+}

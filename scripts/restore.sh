@@ -53,8 +53,9 @@ if [ -f "${DB_PATH}" ]; then
     cp "${DB_PATH}" "${SAFETY_BACKUP}"
 fi
 
-# 4. استبدال الملف وإعادة ضبط الصلاحيات
+# 4. حذف ملفات WAL/SHM القديمة واستبدال الملف وإعادة ضبط الصلاحيات
 echo "[4/4] تطبيق الاستعادة على ${DB_PATH}..."
+rm -f "${DB_PATH}-wal" "${DB_PATH}-shm"
 cp "${SQLITE_FILE}" "${DB_PATH}"
 chmod 600 "${DB_PATH}"
 

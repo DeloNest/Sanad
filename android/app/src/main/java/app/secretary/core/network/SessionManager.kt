@@ -12,32 +12,40 @@ object SessionManager {
     private const val KEY_ACCESS_TOKEN = "access_token"
     private const val KEY_REFRESH_TOKEN = "refresh_token"
 
+    @Volatile
+    private var cachedPrefs: SharedPreferences? = null
+
     private fun getPrefs(context: Context): SharedPreferences {
-        return try {
-            val masterKeyAlias = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC)
-            EncryptedSharedPreferences.create(
-                PREFS_FILE,
-                masterKeyAlias,
-                context,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            )
-        } catch (e: Throwable) {
-            try {
-                // في حال تلف المفاتيح أو إعادة التثبيت يتم محو التفضيلات القديمة وإعادة إنشائها
-                context.deleteSharedPreferences(PREFS_FILE)
+        cachedPrefs?.let { return it }
+        synchronized(this) {
+            cachedPrefs?.let { return it }
+            val appCtx = context.applicationContext
+            val prefs = try {
                 val masterKeyAlias = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC)
                 EncryptedSharedPreferences.create(
                     PREFS_FILE,
                     masterKeyAlias,
-                    context,
+                    appCtx,
                     EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                     EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
                 )
             } catch (_: Throwable) {
-                // خيار احتياطي آمن تماماً يمنع انهيار التطبيق تحت أي ظرف
-                context.getSharedPreferences("sanad_fallback_prefs", Context.MODE_PRIVATE)
+                try {
+                    appCtx.deleteSharedPreferences(PREFS_FILE)
+                    val masterKeyAlias = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC)
+                    EncryptedSharedPreferences.create(
+                        PREFS_FILE,
+                        masterKeyAlias,
+                        appCtx,
+                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                    )
+                } catch (_: Throwable) {
+                    appCtx.getSharedPreferences("sanad_fallback_prefs", Context.MODE_PRIVATE)
+                }
             }
+            cachedPrefs = prefs
+            return prefs
         }
     }
 
@@ -51,7 +59,7 @@ object SessionManager {
     }
 
     fun getServerUrl(context: Context): String {
-        return getPrefs(context).getString(KEY_SERVER_URL, "http://192.168.100.28:8000") ?: "http://192.168.100.28:8000"
+        return getPrefs(context).getString(KEY_SERVER_URL, "") ?: ""
     }
 
     fun getAccessToken(context: Context): String? {
@@ -67,7 +75,7 @@ object SessionManager {
     }
 
     fun hasSession(context: Context): Boolean {
-        return getAccessToken(context) != null
+        return getAccessToken(context) != null && getServerUrl(context).isNotBlank()
     }
 
     fun clearSession(context: Context) {

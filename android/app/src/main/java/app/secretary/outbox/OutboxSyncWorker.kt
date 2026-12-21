@@ -34,7 +34,7 @@ class OutboxSyncWorker(
 
             WorkManager.getInstance(context).enqueueUniqueWork(
                 UNIQUE_WORK_NAME,
-                ExistingWorkPolicy.REPLACE,
+                ExistingWorkPolicy.KEEP,
                 request
             )
         }
@@ -67,53 +67,54 @@ class OutboxSyncWorker(
         val token = SessionManager.getAccessToken(applicationContext)
         val serverUrl = SessionManager.getServerUrl(applicationContext)
 
-        if (token == null) {
-            Log.w(TAG, "No auth token available, postponing outbox sync")
-            return@withContext Result.retry()
-        }
-
-        val db = OutboxDbHelper.getInstance(applicationContext)
-        val pending = db.getPendingEvents(limit = 30)
-
-        if (pending.isEmpty()) {
+        if (token == null || serverUrl.isBlank()) {
+            Log.w(TAG, "No auth token available, skipping outbox sync until paired")
             return@withContext Result.success()
         }
 
-        try {
-            val jsonArray = JSONArray()
-            val itemIds = mutableListOf<Long>()
-
-            for (item in pending) {
-                jsonArray.put(JSONObject(item.payloadJson))
-                itemIds.add(item.id)
+        val db = OutboxDbHelper.getInstance(applicationContext)
+        while (true) {
+            val pending = db.getPendingEvents(limit = 30)
+            if (pending.isEmpty()) {
+                return@withContext Result.success()
             }
 
-            val request = Request.Builder()
-                .url("${serverUrl.trimEnd('/')}/v1/ingest/events")
-                .header("Authorization", "Bearer $token")
-                .post(jsonArray.toString().toRequestBody(jsonMediaType))
-                .build()
+            try {
+                val jsonArray = JSONArray()
+                val itemIds = mutableListOf<Long>()
 
-            val response = httpClient.newCall(request).execute()
-            val body = response.body?.string() ?: ""
-
-            if (response.isSuccessful) {
-                Log.i(TAG, "Successfully synced ${itemIds.size} events to server: $body")
-                db.deleteEvents(itemIds)
-                Result.success()
-            } else {
-                Log.e(TAG, "Server returned error on ingest (${response.code}): $body")
-                for (id in itemIds) {
-                    db.incrementRetry(id)
+                for (item in pending) {
+                    jsonArray.put(JSONObject(item.payloadJson))
+                    itemIds.add(item.id)
                 }
-                Result.retry()
+
+                val request = Request.Builder()
+                    .url("${serverUrl.trimEnd('/')}/v1/ingest/events")
+                    .header("Authorization", "Bearer $token")
+                    .post(jsonArray.toString().toRequestBody(jsonMediaType))
+                    .build()
+
+                httpClient.newCall(request).execute().use { response ->
+                    val body = response.body?.string() ?: ""
+                    if (response.isSuccessful) {
+                        Log.i(TAG, "Successfully synced ${itemIds.size} events to server")
+                        db.deleteEvents(itemIds)
+                    } else {
+                        Log.e(TAG, "Server returned error on ingest (${response.code}): $body")
+                        for (id in itemIds) {
+                            db.incrementRetry(id)
+                        }
+                        return@withContext Result.retry()
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Network failure while syncing outbox", e)
+                for (item in pending) {
+                    db.incrementRetry(item.id)
+                }
+                return@withContext Result.retry()
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Network failure while syncing outbox", e)
-            for (item in pending) {
-                db.incrementRetry(item.id)
-            }
-            Result.retry()
         }
+        Result.success()
     }
 }
