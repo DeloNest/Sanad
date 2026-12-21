@@ -1,10 +1,12 @@
-"""تهيئة قاعدة البيانات وإدارة الجلسات وضبط WAL والخيارات المتقدمة."""
+"""تهيئة قاعدة البيانات وإدارة الجلسات وضبط WAL والتجمع وتهيئة FTS5 التلقائية."""
 
+import os
+import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -12,9 +14,40 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool, StaticPool
 
 from app.config import settings
+
+FTS5_INIT_STATEMENTS = (
+    """
+    CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
+        content_norm,
+        sender_norm,
+        title_norm,
+        content='',
+        contentless_delete=1,
+        tokenize='unicode61 remove_diacritics 2'
+    )
+    """,
+    """
+    CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+        content_norm,
+        content='',
+        contentless_delete=1,
+        tokenize='unicode61 remove_diacritics 2'
+    )
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS events_ad AFTER DELETE ON events BEGIN
+        DELETE FROM events_fts WHERE rowid = old.rowid;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+        DELETE FROM memories_fts WHERE rowid = old.rowid;
+    END
+    """,
+)
 
 
 class Base(DeclarativeBase):
@@ -32,29 +65,47 @@ def ensure_db_dir_exists(url: str) -> None:
             db_file.parent.mkdir(parents=True, exist_ok=True)
 
 
+def _is_test_runtime() -> bool:
+    """تحديد إن كان الكود يعمل داخل pytest لتجنب ربط اتصالات مجمعة بحلقات أحداث مغلقة."""
+    return (
+        settings.app_env == "test" or "PYTEST_CURRENT_TEST" in os.environ or "pytest" in sys.modules
+    )
+
+
 def create_engine_and_session(
     database_url: str | None = None,
 ) -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
-    """إنشاء المحرك وجلسات الاتصال غير المتزامنة مع تفعيل WAL وإعدادات SQLite الصارمة."""
+    """إنشاء المحرك وجلسات الاتصال غير المتزامنة مع تفعيل WAL وإعدادات SQLite المحسنة."""
     url = database_url or settings.database_url
     ensure_db_dir_exists(url)
 
-    # إعداد المحرك مع NullPool لـ SQLite لتجنب ربط الاتصالات بحلقات أحداث مغلقة
-    engine = create_async_engine(
-        url,
-        echo=False,
-        future=True,
-        poolclass=NullPool,
-    )
+    engine_kwargs: dict[str, Any] = {
+        "echo": False,
+        "future": True,
+    }
 
-    # تفعيل خيارات SQLite الإلزامية في Section 5.1 و 7.1
+    if ":memory:" in url:
+        engine_kwargs["poolclass"] = StaticPool
+    elif _is_test_runtime():
+        engine_kwargs["poolclass"] = NullPool
+    else:
+        # في الإنتاج: تجمع اتصالات لإعادة استخدام اتصالات SQLite وعدم إعادة تشغيل PRAGMA في كل استعلام
+        engine_kwargs["poolclass"] = AsyncAdaptedQueuePool
+        engine_kwargs["pool_size"] = 5
+        engine_kwargs["max_overflow"] = 10
+        engine_kwargs["pool_pre_ping"] = True
+
+    engine = create_async_engine(url, **engine_kwargs)
+
     @event.listens_for(engine.sync_engine, "connect")
     def set_sqlite_pragma(dbapi_connection: Any, connection_record: Any) -> None:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL;")
         cursor.execute("PRAGMA synchronous=NORMAL;")
-        cursor.execute("PRAGMA busy_timeout=5000;")
+        cursor.execute("PRAGMA busy_timeout=10000;")
         cursor.execute("PRAGMA foreign_keys=ON;")
+        cursor.execute("PRAGMA cache_size=-16000;")
+        cursor.execute("PRAGMA temp_store=MEMORY;")
         cursor.close()
 
     session_factory = async_sessionmaker(
@@ -68,6 +119,18 @@ def create_engine_and_session(
 
 
 engine, async_session_factory = create_engine_and_session()
+
+
+async def init_db(target_engine: AsyncEngine | None = None) -> None:
+    """تهيئة الجداول وفهارس FTS5 والمشغلات بشكل حتمي وآمن عند بدء التشغيل."""
+    # استيراد النماذج لضمان تسجيلها في Base.metadata
+    import app.db.models  # noqa: F401
+
+    eng = target_engine or engine
+    async with eng.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+        for stmt in FTS5_INIT_STATEMENTS:
+            await conn.execute(text(stmt.strip()))
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:

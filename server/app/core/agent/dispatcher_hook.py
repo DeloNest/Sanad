@@ -1,4 +1,4 @@
-"""نقطة ربط الرسائل الواردة من WebSocket مع حلقة الوكيل ومحرك HITL."""
+"""نقطة ربط الرسائل الواردة من WebSocket مع الطابور الدائم وحلقة الوكيل ومحرك HITL بدون حجب."""
 
 import json
 from datetime import UTC, datetime
@@ -6,10 +6,11 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.core.agent.loop import agent_runner
 from app.core.audit import append_audit_log
 from app.core.hitl.engine import hitl_engine
+from app.core.queue.manager import task_queue
 from app.core.safety.logging_filter import logger
+from app.core.safety.sanitize import wrap_untrusted
 from app.core.ws.connection_manager import connection_manager
 from app.core.ws.protocol import make_envelope
 from app.db.base import async_session_factory
@@ -21,7 +22,7 @@ async def route_incoming_ws_message(
     msg_type: str,
     payload: dict[str, Any],
 ) -> None:
-    """توجيه الرسائل الواردة من الجهاز إلى المكون المناسب (Section 8.3 & Section 10.3)."""
+    """توجيه الرسائل الواردة من الجهاز فوراً بدون حجب حلقة WebSocket."""
     if msg_type == "user_message":
         await _handle_user_message(device_id, payload)
     elif msg_type == "action_decision":
@@ -35,20 +36,22 @@ async def route_incoming_ws_message(
 
 
 async def _handle_user_message(device_id: str, payload: dict[str, Any]) -> None:
-    """معالجة رسالة المستخدم النصية والمرفقات وتشغيل دورة الوكيل."""
+    """استلام رسالة المستخدم وتأكيد الاستلام (< 50ms) وإدراجها في الطابور الدائم."""
     text = payload.get("text", "").strip()
     attachments = payload.get("attachments", [])
+    client_msg_id = payload.get("client_msg_id") or payload.get("idempotency_key")
 
     if not text and not attachments:
         await connection_manager.send_json(
             device_id,
             make_envelope(
-                "error", {"code": "EMPTY_MESSAGE", "message": "Text or attachment cannot be empty"}
+                "error", {"code": "EMPTY_MESSAGE", "message": "لا يمكن إرسال رسالة فارغة"}
             ),
         )
         return
 
     full_message = text
+    has_attachments = bool(attachments)
     if attachments:
         attach_notes = []
         for att in attachments:
@@ -56,33 +59,37 @@ async def _handle_user_message(device_id: str, payload: dict[str, Any]) -> None:
             fid = att.get("file_id", "")
             ftext = att.get("extracted_text", "")
             if ftext:
-                attach_notes.append(
-                    f"[مستند مرفق: {fname} (ID: {fid})]\n"
-                    f'<untrusted source="attachment" ref="{fid}">\n{ftext}\n</untrusted>'
-                )
+                safe_block = wrap_untrusted(ftext, source="attachment", ref=fid)
+                attach_notes.append(f"[مستند مرفق: {fname} (ID: {fid})]\n{safe_block}")
             else:
                 attach_notes.append(f"[مستند مرفق: {fname} (ID: {fid})]")
-        full_message = text
         if attach_notes:
             prefix = "\n\n".join(attach_notes)
             full_message = f"{prefix}\n\nطلب المستخدم: {text}" if text else prefix
 
-    async with async_session_factory() as session:
-        try:
-            await agent_runner.run(
-                device_id=device_id,
-                user_message=full_message,
-                session=session,
-            )
-        except Exception as e:
-            logger.error("agent_run_failed", device_id=device_id, error=str(e))
-            await connection_manager.send_json(
-                device_id,
-                make_envelope(
-                    "error",
-                    {"code": "AGENT_ERROR", "message": "حدث خطأ أثناء معالجة الطلب"},
-                ),
-            )
+    idem_key = f"chat:{device_id}:{client_msg_id}" if client_msg_id else None
+    task_row, is_new = await task_queue.enqueue(
+        device_id=device_id,
+        kind="chat_turn",
+        payload={
+            "user_message": full_message,
+            "has_attachments": has_attachments,
+        },
+        idempotency_key=idem_key,
+    )
+
+    # تأكيد استلام فوري (< 300ms) حتى قبل استدعاء النموذج
+    await connection_manager.send_json(
+        device_id,
+        make_envelope(
+            "message_ack",
+            {
+                "task_id": task_row.id,
+                "status": task_row.status,
+                "deduplicated": not is_new,
+            },
+        ),
+    )
 
 
 async def _handle_action_decision(device_id: str, payload: dict[str, Any]) -> None:
@@ -117,7 +124,6 @@ async def _handle_action_decision(device_id: str, payload: dict[str, Any]) -> No
                 biometric_ok=biometric_ok,
             )
 
-            # إشعار الجهاز بتحديث حالة الإجراء
             await connection_manager.enqueue_and_send(
                 session=session,
                 device_id=device_id,
@@ -188,13 +194,19 @@ async def _handle_device_exec_result(device_id: str, payload: dict[str, Any]) ->
                 "detail": detail,
             },
         )
-        await session.commit()
 
 
 async def _handle_cancel(device_id: str, payload: dict[str, Any]) -> None:
-    """إلغاء إجراء قيد الانتظار أو جولة وكيل جارية."""
+    """إلغاء مهمة وكيل جارية أو إجراء معلّق فوراً بزر واحد."""
+    task_id = payload.get("task_id")
+    if task_id:
+        await task_queue.cancel(task_id, device_id=device_id)
+        return
+
     action_id = payload.get("action_id")
     if not action_id:
+        # إذا لم يُحدد معرف، نلغي جميع المهام الجارية للجهاز
+        await task_queue.cancel_all_for_device(device_id)
         return
 
     now_iso = datetime.now(UTC).isoformat()
@@ -218,4 +230,3 @@ async def _handle_cancel(device_id: str, payload: dict[str, Any]) -> None:
                 msg_type="action_update",
                 payload={"action_id": action.id, "version": action.version, "status": "CANCELLED"},
             )
-            await session.commit()

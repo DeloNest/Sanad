@@ -208,7 +208,10 @@ async def ingest_events(
             duplicate_count=duplicate_count,
         )
 
-    # 8. تشغيل الاقتراح الذاتي للردود في الخلفية لكل حدث مؤهل
+    # 8. حفظ المعاملة قبل إطلاق الاقتراحات الذاتية لمنع سباق القراءة (Race Condition)
+    if created_count > 0:
+        await session.commit()
+
     for candidate_id in reply_candidates:
         asyncio.create_task(
             evaluate_and_trigger_reply_suggestion(event_id=candidate_id, device_id=device_id)

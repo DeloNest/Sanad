@@ -218,7 +218,7 @@ class Briefing(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     kind: Mapped[str] = mapped_column(
         String,
-        CheckConstraint("kind IN ('wakeup','morning','on_demand')"),
+        CheckConstraint("kind IN ('wakeup','morning','evening','on_demand')"),
         nullable=False,
     )
     generated_at: Mapped[str] = mapped_column(String, nullable=False)
@@ -260,6 +260,8 @@ class OutboundMessage(Base):
     acked_at: Mapped[str | None] = mapped_column(String, nullable=True)
     fcm_sent_at: Mapped[str | None] = mapped_column(String, nullable=True)
 
+    __table_args__ = (Index("idx_outbound_device_undelivered", "device_id", "delivered_at", "seq"),)
+
 
 class Memory(Base):
     """الذاكرة طويلة الأمد للمستخدم."""
@@ -291,6 +293,44 @@ class Job(Base):
     status: Mapped[str] = mapped_column(String, default="scheduled", nullable=False)
     action_id: Mapped[str | None] = mapped_column(String, ForeignKey("actions.id"), nullable=True)
     created_at: Mapped[str] = mapped_column(String, nullable=False)
+
+    __table_args__ = (Index("idx_jobs_status_run_at", "status", "run_at"),)
+
+
+class AgentTask(Base):
+    """طابور المهام الدائم للوكيل: يُستأنف بعد إعادة التشغيل، يُلغى بزر، ويمنع التكرار (Idempotent)."""
+
+    __tablename__ = "agent_tasks"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    idempotency_key: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    device_id: Mapped[str] = mapped_column(String, nullable=False)
+    kind: Mapped[str] = mapped_column(
+        String,
+        CheckConstraint("kind IN ('chat_turn','autonomous_reply','briefing','scheduled_job')"),
+        default="chat_turn",
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(
+        String,
+        CheckConstraint("status IN ('QUEUED','RUNNING','COMPLETED','FAILED','CANCELLED')"),
+        default="QUEUED",
+        nullable=False,
+    )
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    result_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    created_at: Mapped[str] = mapped_column(String, nullable=False)
+    started_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    completed_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    cancelled_at: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        Index("idx_agent_tasks_status_created", "status", "created_at"),
+        Index("idx_agent_tasks_device_status", "device_id", "status"),
+    )
 
 
 class OAuthToken(Base):

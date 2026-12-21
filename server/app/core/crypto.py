@@ -13,17 +13,21 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.config import settings
 
-# إذا لم يُحدد مفتاح توقيع JWT، يتم توليد زوج مفاتيح EC P-256 محلي في الذاكرة
+# تخزين مفتاح توقيع JWT في الذاكرة لتجنب قراءة القرص وتحليل PEM في كل طلب HTTP
 _LOCAL_PRIVATE_KEY: ec.EllipticCurvePrivateKey | None = None
+_CACHED_PEM_KEY: tuple[str, ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey] | None = None
 
 
 def get_jwt_private_key() -> ec.EllipticCurvePrivateKey:
-    """الحصول على المفتاح الخاص لتوقيع JWT (من الإعدادات أو مولد محلي)."""
-    global _LOCAL_PRIVATE_KEY
+    """الحصول على المفتاح الخاص لتوقيع JWT (من الإعدادات مع تخزين مؤقت في الذاكرة)."""
+    global _LOCAL_PRIVATE_KEY, _CACHED_PEM_KEY
     key_pem = settings.get_jwt_signing_key()
     if key_pem:
+        if _CACHED_PEM_KEY is not None and _CACHED_PEM_KEY[0] == key_pem:
+            return _CACHED_PEM_KEY[1]
         loaded = serialization.load_pem_private_key(key_pem.encode("utf-8"), password=None)
         if isinstance(loaded, ec.EllipticCurvePrivateKey):
+            _CACHED_PEM_KEY = (key_pem, loaded, loaded.public_key())
             return loaded
         raise ValueError("JWT_SIGNING_KEY must be an EC P-256 private key")
 
@@ -33,7 +37,10 @@ def get_jwt_private_key() -> ec.EllipticCurvePrivateKey:
 
 
 def get_jwt_public_key() -> ec.EllipticCurvePublicKey:
-    """الحصول على المفتاح العام للتحقق من توقيع JWT."""
+    """الحصول على المفتاح العام للتحقق من توقيع JWT (مخبأ في الذاكرة)."""
+    key_pem = settings.get_jwt_signing_key()
+    if key_pem and _CACHED_PEM_KEY is not None and _CACHED_PEM_KEY[0] == key_pem:
+        return _CACHED_PEM_KEY[2]
     return get_jwt_private_key().public_key()
 
 

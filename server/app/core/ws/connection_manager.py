@@ -1,8 +1,9 @@
-"""مدير اتصالات WebSocket النشطة ودعم استئناف الجلسات وإرسال الرسائل."""
+"""مدير اتصالات WebSocket النشطة ودعم استئناف الجلسات والبث اللحظي."""
 
 import asyncio
 import contextlib
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -15,16 +16,31 @@ from app.db.models import OutboundMessage
 
 
 class ConnectionManager:
-    """إدارة اتصال WebSocket النشط للجهاز المفرد."""
+    """إدارة اتصالات WebSocket النشطة للأجهزة والويب."""
 
     def __init__(self) -> None:
         self.active_connections: dict[str, WebSocket] = {}
         self.locks: dict[str, asyncio.Lock] = {}
+        self._on_wake: Callable[[], None] | None = None
+
+    def set_on_wake(self, callback: Callable[[], None]) -> None:
+        """تسجيل دالة إيقاظ OutboundDispatcher عند الاتصال أو الإدراج."""
+        self._on_wake = callback
+
+    def _notify_dispatcher(self) -> None:
+        if self._on_wake:
+            self._on_wake()
 
     def _get_lock(self, device_id: str) -> asyncio.Lock:
         if device_id not in self.locks:
             self.locks[device_id] = asyncio.Lock()
         return self.locks[device_id]
+
+    def has_connections(self) -> bool:
+        return bool(self.active_connections)
+
+    def connected_device_ids(self) -> list[str]:
+        return list(self.active_connections.keys())
 
     async def connect(self, device_id: str, websocket: WebSocket) -> None:
         """تسجيل اتصال جهاز جديد وإغلاق أي اتصال قديم لنفس الجهاز."""
@@ -34,6 +50,7 @@ class ConnectionManager:
             with contextlib.suppress(Exception):
                 await old_ws.close(code=1000, reason="New connection opened")
         self.active_connections[device_id] = websocket
+        self._notify_dispatcher()
         logger.info("device_ws_connected", device_id=device_id)
 
     def disconnect(self, device_id: str, websocket: WebSocket) -> None:
@@ -76,7 +93,7 @@ class ConnectionManager:
         msg_type: str,
         payload: dict[str, Any],
     ) -> OutboundMessage:
-        """إضافة رسالة إلى outbound_messages وإرسالها فوراً إن كان الجهاز متصلاً."""
+        """إضافة رسالة إلى outbound_messages وحفظها دائماً ثم إرسالها فوراً إن كان الجهاز متصلاً."""
         now_iso = datetime.now(UTC).isoformat()
         outbound = OutboundMessage(
             device_id=device_id,
@@ -96,7 +113,9 @@ class ConnectionManager:
         sent = await self.send_json(device_id, envelope)
         if sent:
             outbound.delivered_at = datetime.now(UTC).isoformat()
-            await session.commit()
+        await session.commit()
+        if not sent:
+            self._notify_dispatcher()
 
         return outbound
 

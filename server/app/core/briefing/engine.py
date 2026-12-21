@@ -166,19 +166,24 @@ async def generate_briefing(
         s.add(briefing)
         await s.commit()
 
-        # 6. البث إلى الأجهزة المتصلة عبر WebSocket
-        briefing_frame = {
-            "v": 1,
-            "type": "assistant_message",
-            "id": f"msg_briefing_{briefing_id}",
-            "payload": {
-                "text": rendered_text,
-                "tts_ok": True,
-                "is_briefing": True,
-                "briefing_id": briefing_id,
-            },
+        # 6. إدراج الإيجاز في outbound_messages لكل جهاز نشط لضمان التسليم (حتى لو كان غير متصل حالياً)
+        from app.db.models import Device
+
+        dev_res = await s.execute(select(Device.id).where(Device.revoked_at.is_(None)))
+        active_device_ids = list(dev_res.scalars().all())
+        briefing_payload = {
+            "text": rendered_text,
+            "tts_ok": True,
+            "is_briefing": True,
+            "briefing_id": briefing_id,
         }
-        await connection_manager.broadcast_json(briefing_frame)
+        for dev_id in active_device_ids:
+            await connection_manager.enqueue_and_send(
+                session=s,
+                device_id=dev_id,
+                msg_type="assistant_message",
+                payload=briefing_payload,
+            )
         logger.info("briefing_generated_success", briefing_id=briefing_id, kind=kind)
 
         return briefing

@@ -1,5 +1,8 @@
-"""سجل الأدوات المتاحة وإدارتها وأدوات الاختبار الوهمية للمرحلة 1 (Section 10.4, T-1.4)."""
+"""سجل الأدوات بالتحميل الكسول (Lazy-Loaded Tool Registry) لتقليص زمن الإقلاع وحمل الـ Tokens."""
 
+import os
+import sys
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -8,14 +11,14 @@ from app.tools.base import BaseTool
 
 
 class MockT2Args(BaseModel):
-    """مدخلات أداة المراسلة الخارجية التجريبية (Tier 2)."""
+    """مدخلات أداة المراسلة الخارجية الاختبارية (Tier 2 - للاختبارات فقط)."""
 
     recipient: str = Field(..., description="اسم أو معرف المستلم")
     message: str = Field(..., description="نص الرسالة المراد إرسالها بعد موافقة المستخدم")
 
 
 class MockT2Tool(BaseTool):
-    """أداة وهمية لمحاكاة إرسال رسالة خارجية (Tier 2, Executor: Device)."""
+    """أداة اختبارية لمحاكاة إرسال رسالة خارجية (Tier 2, Executor: Device)."""
 
     name = "mock_t2"
     description = "اقتراح إرسال رسالة خارجية للطرف الآخر بعد اعتماد المستخدم (Tier 2)."
@@ -35,14 +38,14 @@ class MockT2Tool(BaseTool):
 
 
 class MockT3Args(BaseModel):
-    """مدخلات إجراء عالي الخطورة تجريبي (Tier 3)."""
+    """مدخلات إجراء عالي الخطورة اختباري (Tier 3 - للاختبارات فقط)."""
 
     target: str = Field(..., description="الهدف أو الحساب الخارجي المعني")
     action_detail: str = Field(..., description="تفاصيل الإجراء الحساس")
 
 
 class MockT3Tool(BaseTool):
-    """أداة وهمية لمحاكاة إجراء حساس عالي الخطورة يتطلب بصمة (Tier 3, Executor: Server)."""
+    """أداة اختبارية لمحاكاة إجراء حساس يتطلب بصمة (Tier 3, Executor: Server)."""
 
     name = "mock_t3"
     description = "طلب تنفيذ إجراء حساس خارج النظام يتطلب اعتماداً صريحاً بالبصمة (Tier 3)."
@@ -61,65 +64,199 @@ class MockT3Tool(BaseTool):
         }
 
 
+# خريطة فئات الأدوات لتحميلها عند الحاجة فقط (لا تُستورد المكتبات الثقيلة مثل docx/openpyxl عند الإقلاع)
+TOOL_CATEGORIES: dict[str, tuple[str, ...]] = {
+    "inbox": ("search_inbox", "get_recent_messages", "get_thread", "get_event"),
+    "reply": ("propose_reply",),
+    "briefing": ("get_daily_briefing",),
+    "memory": ("remember", "search_memory"),
+    "reminders": ("schedule_reminder", "schedule_message", "todo_create"),
+    "documents": ("read_document", "generate_document"),
+    "calendar": ("calendar_list", "calendar_create"),
+    "email": ("gmail_search", "gmail_create_draft", "gmail_send"),
+}
+
+
+def _is_test_env() -> bool:
+    return "PYTEST_CURRENT_TEST" in os.environ or "pytest" in sys.modules
+
+
+def _build_lazy_factories() -> dict[str, Callable[[], BaseTool]]:
+    """مصانع كسولة لكل أداة؛ لا تُستورد ملفاتها إلا عند أول طلب فعلي."""
+
+    def _inbox_search() -> BaseTool:
+        from app.tools.inbox import SearchInboxTool
+
+        return SearchInboxTool()
+
+    def _inbox_recent() -> BaseTool:
+        from app.tools.inbox import GetRecentMessagesTool
+
+        return GetRecentMessagesTool()
+
+    def _inbox_thread() -> BaseTool:
+        from app.tools.inbox import GetThreadTool
+
+        return GetThreadTool()
+
+    def _inbox_event() -> BaseTool:
+        from app.tools.inbox import GetEventTool
+
+        return GetEventTool()
+
+    def _read_doc() -> BaseTool:
+        from app.tools.inbox import ReadDocumentTool
+
+        return ReadDocumentTool()
+
+    def _briefing() -> BaseTool:
+        from app.tools.briefing import GetDailyBriefingTool
+
+        return GetDailyBriefingTool()
+
+    def _remember() -> BaseTool:
+        from app.tools.memory import RememberTool
+
+        return RememberTool()
+
+    def _search_mem() -> BaseTool:
+        from app.tools.memory import SearchMemoryTool
+
+        return SearchMemoryTool()
+
+    def _propose_reply() -> BaseTool:
+        from app.tools.reply import ProposeReplyTool
+
+        return ProposeReplyTool()
+
+    def _sched_reminder() -> BaseTool:
+        from app.tools.reminders import ScheduleReminderTool
+
+        return ScheduleReminderTool()
+
+    def _sched_message() -> BaseTool:
+        from app.tools.reminders import ScheduleMessageTool
+
+        return ScheduleMessageTool()
+
+    def _todo_create() -> BaseTool:
+        from app.tools.reminders import TodoCreateTool
+
+        return TodoCreateTool()
+
+    def _gen_doc() -> BaseTool:
+        from app.tools.office.tool import GenerateDocumentTool
+
+        return GenerateDocumentTool()
+
+    def _cal_list() -> BaseTool:
+        from app.tools.calendar import CalendarListTool
+
+        return CalendarListTool()
+
+    def _cal_create() -> BaseTool:
+        from app.tools.calendar import CalendarCreateTool
+
+        return CalendarCreateTool()
+
+    def _gmail_search() -> BaseTool:
+        from app.tools.email import GmailSearchTool
+
+        return GmailSearchTool()
+
+    def _gmail_draft() -> BaseTool:
+        from app.tools.email import GmailCreateDraftTool
+
+        return GmailCreateDraftTool()
+
+    def _gmail_send() -> BaseTool:
+        from app.tools.email import GmailSendTool
+
+        return GmailSendTool()
+
+    return {
+        "search_inbox": _inbox_search,
+        "get_recent_messages": _inbox_recent,
+        "get_thread": _inbox_thread,
+        "get_event": _inbox_event,
+        "read_document": _read_doc,
+        "get_daily_briefing": _briefing,
+        "remember": _remember,
+        "search_memory": _search_mem,
+        "propose_reply": _propose_reply,
+        "schedule_reminder": _sched_reminder,
+        "schedule_message": _sched_message,
+        "todo_create": _todo_create,
+        "generate_document": _gen_doc,
+        "calendar_list": _cal_list,
+        "calendar_create": _cal_create,
+        "gmail_search": _gmail_search,
+        "gmail_create_draft": _gmail_draft,
+        "gmail_send": _gmail_send,
+    }
+
+
 class ToolRegistry:
-    """سجل مركزي لجميع الأدوات المسجلة في النظام."""
+    """سجل مركزي بالتحميل الكسول لجميع الأدوات الحقيقية (دون أدوات mock في الإنتاج)."""
 
     def __init__(self) -> None:
         self._tools: dict[str, BaseTool] = {}
-        # تسجيل الأدوات الوهمية للمرحلة 1
-        self.register(MockT2Tool())
-        self.register(MockT3Tool())
-
-        # تسجيل أدوات صندوق الوارد والذاكرة والرد (المرحلة 2 و 3)
-        from app.tools.briefing import GetDailyBriefingTool
-        from app.tools.calendar import CalendarCreateTool, CalendarListTool
-        from app.tools.email import GmailCreateDraftTool, GmailSearchTool, GmailSendTool
-        from app.tools.inbox import (
-            GetEventTool,
-            GetRecentMessagesTool,
-            GetThreadTool,
-            ReadDocumentTool,
-            SearchInboxTool,
-        )
-        from app.tools.memory import RememberTool, SearchMemoryTool
-        from app.tools.office.tool import GenerateDocumentTool
-        from app.tools.reminders import (
-            ScheduleMessageTool,
-            ScheduleReminderTool,
-            TodoCreateTool,
-        )
-        from app.tools.reply import ProposeReplyTool
-
-        self.register(SearchInboxTool())
-        self.register(GetRecentMessagesTool())
-        self.register(GetDailyBriefingTool())
-        self.register(GetThreadTool())
-        self.register(GetEventTool())
-        self.register(ReadDocumentTool())
-        self.register(RememberTool())
-        self.register(SearchMemoryTool())
-        self.register(ProposeReplyTool())
-        self.register(ScheduleReminderTool())
-        self.register(ScheduleMessageTool())
-        self.register(TodoCreateTool())
-        self.register(GenerateDocumentTool())
-        self.register(CalendarListTool())
-        self.register(CalendarCreateTool())
-        self.register(GmailSearchTool())
-        self.register(GmailCreateDraftTool())
-        self.register(GmailSendTool())
+        self._factories: dict[str, Callable[[], BaseTool]] = _build_lazy_factories()
 
     def register(self, tool: BaseTool) -> None:
         self._tools[tool.name] = tool
 
     def get(self, name: str) -> BaseTool | None:
-        return self._tools.get(name)
+        if name in self._tools:
+            return self._tools[name]
+        if name in self._factories:
+            tool = self._factories[name]()
+            self._tools[name] = tool
+            return tool
+        # إتاحة أدوات الاختبار فقط في بيئة pytest للتوافق مع اختبارات الأمان
+        if _is_test_env():
+            if name == "mock_t2":
+                self._tools[name] = MockT2Tool()
+                return self._tools[name]
+            if name == "mock_t3":
+                self._tools[name] = MockT3Tool()
+                return self._tools[name]
+        return None
 
-    def list_tools(self) -> list[BaseTool]:
-        return list(self._tools.values())
+    def get_by_categories(self, categories: set[str]) -> list[BaseTool]:
+        """تحميل وإرجاع الأدوات المنتمية للفئات المطلوبة فقط."""
+        selected_names: list[str] = []
+        seen: set[str] = set()
+        for cat in sorted(categories):
+            for name in TOOL_CATEGORIES.get(cat, ()):
+                if name not in seen:
+                    seen.add(name)
+                    selected_names.append(name)
 
-    def get_openai_tools(self) -> list[dict[str, Any]]:
-        return [tool.to_openai_tool() for tool in self._tools.values()]
+        result: list[BaseTool] = []
+        for name in selected_names:
+            tool = self.get(name)
+            if tool is not None:
+                result.append(tool)
+        return result
+
+    def list_tools(self, include_mocks: bool = False) -> list[BaseTool]:
+        """إرجاع جميع الأدوات الحقيقية المسجلة (تُحمّل عند الطلب)."""
+        tools: list[BaseTool] = []
+        for name in self._factories:
+            t = self.get(name)
+            if t is not None:
+                tools.append(t)
+        # أي أدوات إضافية سُجّلت يدوياً
+        for name, t in self._tools.items():
+            if name not in self._factories and (include_mocks or not name.startswith("mock_")):
+                tools.append(t)
+        return tools
+
+    def get_openai_tools(self, categories: set[str] | None = None) -> list[dict[str, Any]]:
+        if categories is not None:
+            return [tool.to_openai_tool() for tool in self.get_by_categories(categories)]
+        return [tool.to_openai_tool() for tool in self.list_tools()]
 
 
 tool_registry = ToolRegistry()

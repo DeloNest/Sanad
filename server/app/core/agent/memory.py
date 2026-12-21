@@ -1,5 +1,6 @@
 """إدارة الذاكرة طويلة الأمد وتخزين التفضيلات والبحث عبر FTS5 (Section 11.2 & R-03-د)."""
 
+import re
 import uuid
 from datetime import UTC, datetime
 
@@ -70,7 +71,14 @@ async def search_memories(
     if not norm_query:
         return []
 
-    fts_query = " ".join([f'"{token}"*' for token in norm_query.split()])
+    # تطهير رموز FTS5 وعلامات الترقيم واستخدام OR للاسترجاع الدلالي المرن
+    clean_tokens = [
+        tok for tok in re.sub(r'["\'*():^+\-؟?.,!،؛]', " ", norm_query).split() if len(tok) >= 2
+    ]
+    if not clean_tokens:
+        return []
+
+    fts_query = " OR ".join([f'"{token}"*' for token in clean_tokens[:12]])
 
     async def _search(s: AsyncSession) -> list[dict[str, str]]:
         sql = text(

@@ -33,7 +33,13 @@ class SearchInboxTool(BaseTool):
         if not norm_query:
             return {"count": 0, "results": []}
 
-        fts_query = " ".join([f'"{token}"*' for token in norm_query.split()])
+        import re
+
+        clean_tokens = [tok for tok in re.sub(r'["\'*():^+\-]', " ", norm_query).split() if tok]
+        if not clean_tokens:
+            return {"count": 0, "results": []}
+
+        fts_query = " ".join([f'"{token}"*' for token in clean_tokens[:12]])
 
         async with async_session_factory() as session:
             sql = text(
@@ -224,9 +230,56 @@ class ReadDocumentTool(BaseTool):
 
     async def run(self, args: BaseModel, ctx: dict[str, Any]) -> dict[str, Any]:
         assert isinstance(args, ReadDocumentArgs)
+        import asyncio
         import os
 
         from app.db.models import File
+
+        def _extract_file_text(file_path: str, max_chars: int) -> str:
+            ext = os.path.splitext(file_path)[1].lower()
+            if ext == ".docx":
+                from docx import Document
+
+                doc = Document(file_path)
+                parts = [p.text for p in doc.paragraphs if p.text.strip()]
+                for tbl in doc.tables:
+                    for row in tbl.rows:
+                        row_txt = " | ".join(c.text.strip() for c in row.cells if c.text.strip())
+                        if row_txt:
+                            parts.append(row_txt)
+                return "\n".join(parts)[:max_chars]
+            if ext == ".xlsx":
+                import openpyxl  # type: ignore[import-untyped]
+
+                wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+                parts = []
+                for sheet in wb.worksheets:
+                    parts.append(f"--- {sheet.title} ---")
+                    for row in sheet.iter_rows(values_only=True):
+                        vals = [str(v) for v in row if v is not None]
+                        if vals:
+                            parts.append(" | ".join(vals))
+                        if sum(len(x) for x in parts) >= max_chars:
+                            break
+                wb.close()
+                return "\n".join(parts)[:max_chars]
+            if ext == ".pptx":
+                from pptx import Presentation
+
+                prs = Presentation(file_path)
+                parts = []
+                for idx, slide in enumerate(prs.slides, start=1):
+                    slide_lines = [f"--- شريحة {idx} ---"]
+                    for shape in slide.shapes:
+                        if (
+                            getattr(shape, "has_text_frame", False)
+                            and shape.text_frame.text.strip()
+                        ):
+                            slide_lines.append(shape.text_frame.text.strip())
+                    parts.append("\n".join(slide_lines))
+                return "\n".join(parts)[:max_chars]
+            with open(file_path, encoding="utf-8", errors="ignore") as f:
+                return f.read(max_chars)
 
         async with async_session_factory() as session:
             stmt = select(File).where(File.id == args.file_id)
@@ -236,8 +289,9 @@ class ReadDocumentTool(BaseTool):
                 return {"error": "الملف غير موجود على السيرفر"}
 
             try:
-                with open(file_rec.path, encoding="utf-8", errors="ignore") as f:
-                    text_content = f.read(args.max_chars)
+                text_content = await asyncio.to_thread(
+                    _extract_file_text, file_rec.path, args.max_chars
+                )
                 safe_text = wrap_untrusted(text_content, source="file_upload", ref=file_rec.id)
                 return {
                     "file_id": file_rec.id,

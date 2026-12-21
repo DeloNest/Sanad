@@ -1,7 +1,8 @@
-"""نقطة الدخول الرئيسية لتطبيق FastAPI وتكوين المسارات ومراقبة الجاهزية."""
+"""نقطة الدخول الرئيسية لنواة سند الموحدة (FastAPI + طابور المهام الدائم + المجدول المدمج)."""
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI
 
@@ -16,32 +17,119 @@ from app.api.pairing import router as pairing_router
 from app.api.policies import router as policies_router
 from app.api.ws import router as ws_router
 from app.config import settings
+from app.core.agent.loop import agent_runner
+from app.core.audio.stt import stt_provider
+from app.core.queue.manager import task_queue
 from app.core.safety.logging_filter import configure_logging, logger
 from app.core.ws.dispatcher import dispatcher
+from app.db.base import init_db
 from app.web.router import router as web_router
+
+
+def _start_embedded_scheduler() -> Any:
+    """تشغيل المجدول الخلفي داخل نفس العملية الموحدة لتفادي أقفال SQLite وفجوة تسليم WS."""
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler  # type: ignore[import-untyped]
+
+    from app.workers.jobs_dispatcher import process_due_jobs
+    from app.workers.retention import run_retention_cleanup
+    from app.workers.run import (
+        job_evening_briefing,
+        job_morning_briefing,
+        job_verify_audit_log,
+    )
+
+    scheduler = AsyncIOScheduler(timezone=settings.timezone)
+    scheduler.add_job(
+        job_verify_audit_log,
+        "interval",
+        hours=6,
+        id="audit_verification",
+        coalesce=True,
+        misfire_grace_time=300,
+    )
+    scheduler.add_job(
+        run_retention_cleanup,
+        "cron",
+        hour=3,
+        minute=30,
+        id="daily_retention_cleanup",
+        coalesce=True,
+        misfire_grace_time=600,
+    )
+    scheduler.add_job(
+        job_morning_briefing,
+        "cron",
+        hour=7,
+        minute=30,
+        id="morning_briefing",
+        coalesce=True,
+        misfire_grace_time=600,
+    )
+    scheduler.add_job(
+        job_evening_briefing,
+        "cron",
+        hour=21,
+        minute=0,
+        id="evening_briefing",
+        coalesce=True,
+        misfire_grace_time=600,
+    )
+    scheduler.add_job(
+        process_due_jobs,
+        "interval",
+        seconds=30,
+        id="dispatch_due_jobs",
+        coalesce=True,
+        misfire_grace_time=15,
+    )
+    scheduler.start()
+    logger.info("embedded_worker_scheduler_started")
+    return scheduler
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """تهيئة موارد الخادم عند البدء والتنظيف عند الإغلاق."""
+    """تهيئة نواة سند الموحدة عند البدء وإغلاق الموارد بنظافة عند التوقف."""
     configure_logging(settings.log_level)
-    logger.info("sanad_server_startup", env=settings.app_env, tz=settings.timezone)
+    logger.info(
+        "sanad_core_startup",
+        env=settings.app_env,
+        tz=settings.timezone,
+        embedded_worker=settings.embedded_worker,
+    )
+
+    if settings.auto_init_db:
+        await init_db()
+
     dispatcher.start()
-    yield
-    dispatcher.stop()
-    logger.info("sanad_server_shutdown")
+    task_queue.set_executor(agent_runner.execute_queued_task)
+    await task_queue.start()
+
+    scheduler = None
+    if settings.embedded_worker:
+        scheduler = _start_embedded_scheduler()
+
+    try:
+        yield
+    finally:
+        if scheduler is not None:
+            scheduler.shutdown(wait=False)
+        await task_queue.stop()
+        dispatcher.stop()
+        await agent_runner.llm.aclose()
+        await stt_provider.aclose()
+        logger.info("sanad_core_shutdown")
 
 
 def create_app() -> FastAPI:
-    """مصنع تطبيق FastAPI الأساسي."""
+    """مصنع تطبيق FastAPI لنواة سند الموحدة."""
     app = FastAPI(
-        title="Sanad AI Secretary API",
-        version="0.1.0",
-        description="الواجهة البرمجية الموحدة للسكرتير الشخصي الذكي (سند)",
+        title="Sanad AI Assistant Core API",
+        version="2.0.0-alpha.1",
+        description="النواة الموحدة للمساعد الشخصي الذكي ذاتي الاستضافة (سند)",
         lifespan=lifespan,
     )
 
-    # تسجيل مسارات الفحص والاقتران والمصادقة والـ WebSocket والاستقبال
     app.include_router(health_router)
     app.include_router(pairing_router)
     app.include_router(auth_router)

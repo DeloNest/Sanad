@@ -1,5 +1,6 @@
-"""نماذج إعدادات مزودي وملفات تعريف الذكاء الاصطناعي (Section 10.1)."""
+"""نماذج إعدادات مزودي وملفات تعريف الذكاء الاصطناعي (Anthropic / OpenAI / Gemini / Ollama / Compat)."""
 
+import os
 from pathlib import Path
 
 import yaml
@@ -9,14 +10,20 @@ from app.config import settings
 
 
 class ChainEntry(BaseModel):
-    """مدخل في سلسلة النماذج والبدائل."""
+    """مدخل في سلسلة النماذج والبدائل مع دعم المزودين المتعددين والتسعير."""
 
-    base_url: str = Field(..., description="عنوان نقطة النهاية المتوافقة مع OpenAI")
+    provider: str = Field(
+        default="openai_compat",
+        description="نوع المزود: openai_compat | anthropic | gemini | ollama",
+    )
+    base_url: str = Field(..., description="عنوان نقطة النهاية")
     model: str = Field(..., description="معرف النموذج لدى المزود")
-    api_key_env: str = Field(default="", description="اسم متغير البيئة لمفتاح API")
+    api_key_env: str = Field(default="", description="اسم متغير البيئة أو Docker Secret لمفتاح API")
     api_key: str | None = Field(default=None, description="مفتاح API المباشر إن وُجد")
     timeout_s: int = Field(default=60, description="المهلة القصوى بالثواني")
     tier: str = Field(default="paid", description="تصنيف الحساب paid | free (R-19)")
+    cost_per_1m_in: float | None = Field(default=None, description="تكلفة مليون توكن إدخال ($)")
+    cost_per_1m_out: float | None = Field(default=None, description="تكلفة مليون توكن إخراج ($)")
 
 
 class ProfileConfig(BaseModel):
@@ -31,11 +38,12 @@ class ProfileConfig(BaseModel):
 
 
 class PolicyConfig(BaseModel):
-    """السياسات الأمنية للنماذج."""
+    """السياسات الأمنية وميزانية التكلفة للنماذج."""
 
     allow_cloud_for_sensitive: bool = Field(default=False)  # R-08
     forbid_free_tier: bool = Field(default=True)  # R-19
-    daily_token_budget: int = Field(default=2000000)  # R-18
+    daily_token_budget: int = Field(default=2_000_000)  # R-18
+    daily_cost_limit_usd: float = Field(default=10.0)
 
 
 class ModelsConfig(BaseModel):
@@ -45,18 +53,23 @@ class ModelsConfig(BaseModel):
     policy: PolicyConfig = Field(default_factory=PolicyConfig)
 
 
+def _default_base_url() -> str:
+    return os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+
+
 def load_models_config(config_path: Path | str | None = None) -> ModelsConfig:
-    """قراءة وتحليل ملف config/models.yaml."""
+    """قراءة وتحليل ملف config/models.yaml بدون عناوين IP محلية ثابتة."""
     path = Path(config_path or settings.llm_profiles_file)
     if not path.is_file():
-        # استخدام إعداد افتراضي إن لم يوجد الملف
+        default_url = _default_base_url()
         return ModelsConfig(
             profiles={
                 "reasoner": ProfileConfig(
                     chain=[
                         ChainEntry(
-                            base_url="http://192.168.100.28:20128/v1",
-                            model="gpt-4o",
+                            provider="openai_compat",
+                            base_url=default_url,
+                            model=os.environ.get("LLM_REASONER_MODEL", "gpt-4o"),
                             api_key_env="LLM_KEY_A",
                         )
                     ],
@@ -66,13 +79,27 @@ def load_models_config(config_path: Path | str | None = None) -> ModelsConfig:
                 "fast": ProfileConfig(
                     chain=[
                         ChainEntry(
-                            base_url="http://192.168.100.28:20128/v1",
-                            model="gpt-4o-mini",
+                            provider="openai_compat",
+                            base_url=default_url,
+                            model=os.environ.get("LLM_FAST_MODEL", "gpt-4o-mini"),
                             api_key_env="LLM_KEY_A",
                         )
                     ],
                     tools=False,
                     cloud=True,
+                ),
+                "sensitive_local": ProfileConfig(
+                    enabled=False,
+                    chain=[
+                        ChainEntry(
+                            provider="ollama",
+                            base_url=os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
+                            model=os.environ.get("OLLAMA_MODEL", "qwen2.5:7b"),
+                            api_key_env="",
+                        )
+                    ],
+                    tools=True,
+                    cloud=False,
                 ),
             },
             policy=PolicyConfig(
@@ -87,7 +114,7 @@ def load_models_config(config_path: Path | str | None = None) -> ModelsConfig:
 
 
 def save_models_config(config: ModelsConfig, config_path: Path | str | None = None) -> None:
-    """حفظ وتحديث ملف config/models.yaml بتنسيق سليم."""
+    """حفظ وتحديث ملف models.yaml بتنسيق سليم."""
     path = Path(config_path or settings.llm_profiles_file)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = config.model_dump(exclude_none=True)

@@ -32,12 +32,21 @@ class AgentSessionState:
 
 
 class SecurityPolicy:
-    """تطبيق قواعد R-02 و R-03 وسياسة التلوث الحتمية."""
+    """تطبيق قواعد R-02 و R-03 وسياسة التلوث الحتمية مع دعم تحميل الأدوات حسب الحاجة."""
 
     @staticmethod
-    def visible_tools(session: AgentSessionState) -> list[dict[str, Any]]:
-        """الأدوات المتاحة للنموذج في هذه الخطوة."""
-        tools = tool_registry.list_tools()
+    def visible_tools(
+        session: AgentSessionState,
+        categories: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """الأدوات المتاحة للنموذج في هذه الخطوة (فقط الفئات اللازمة لتقليل الـ Tokens)."""
+        if categories is not None:
+            if not categories:
+                return []
+            tools = tool_registry.get_by_categories(categories)
+        else:
+            tools = tool_registry.list_tools()
+
         # إن كانت الجلسة tainted يُمنع تسجيل أدوات الشبكة والمصادر الخارجية
         if session.tainted:
             tools = [t for t in tools if not getattr(t, "is_network_tool", False)]

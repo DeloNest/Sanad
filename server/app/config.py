@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     app_env: str = Field(default="production", alias="APP_ENV")
     timezone: str = Field(default="Asia/Riyadh", alias="TIMEZONE")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+    embedded_worker: bool = Field(default=True, alias="EMBEDDED_WORKER")
+    auto_init_db: bool = Field(default=True, alias="AUTO_INIT_DB")
 
     # قاعدة البيانات والتخزين
     database_url: str = Field(

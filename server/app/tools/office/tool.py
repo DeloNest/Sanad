@@ -1,5 +1,6 @@
 """أداة توليد المستندات المكتبية للوكيل (Generate Document Tool) (Section 10.4 & Section 11.8)."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -40,7 +41,9 @@ class GenerateDocumentTool(BaseTool):
         params = GenerateDocumentArgs.model_validate(args.model_dump())
         session = ctx.get("session")
 
-        doc_meta = create_office_document(kind=params.kind, spec_data=params.spec)
+        doc_meta = await asyncio.to_thread(
+            create_office_document, kind=params.kind, spec_data=params.spec
+        )
 
         now = datetime.now(UTC)
         expires_at = (now + timedelta(days=30)).isoformat()
