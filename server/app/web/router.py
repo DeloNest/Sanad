@@ -362,18 +362,20 @@ async def serve_dashboard() -> HTMLResponse:
 
 @router.get("/manifest.json")
 async def serve_manifest() -> FileResponse:
-    p = Path(__file__).resolve().parents[3] / "web" / "dist" / "manifest.json"
-    if not p.is_file():
-        raise HTTPException(status_code=404, detail="manifest not built")
-    return FileResponse(str(p), media_type="application/manifest+json")
+    root = Path(__file__).resolve().parents[3] / "web"
+    for candidate in (root / "dist" / "manifest.json", root / "public" / "manifest.json"):
+        if candidate.is_file():
+            return FileResponse(str(candidate), media_type="application/manifest+json")
+    raise HTTPException(status_code=404, detail="manifest not found")
 
 
 @router.get("/sw.js")
 async def serve_sw() -> FileResponse:
-    p = Path(__file__).resolve().parents[3] / "web" / "dist" / "sw.js"
-    if not p.is_file():
-        raise HTTPException(status_code=404, detail="sw not built")
-    return FileResponse(str(p), media_type="application/javascript")
+    root = Path(__file__).resolve().parents[3] / "web"
+    for candidate in (root / "dist" / "sw.js", root / "public" / "sw.js"):
+        if candidate.is_file():
+            return FileResponse(str(candidate), media_type="application/javascript")
+    raise HTTPException(status_code=404, detail="sw not found")
 
 
 @router.get("/assets/{asset_path:path}")
