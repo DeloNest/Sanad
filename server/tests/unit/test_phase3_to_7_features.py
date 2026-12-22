@@ -122,7 +122,9 @@ async def test_workspace_memory_skills_channels_browser_and_pwa() -> None:
         r_ints = await client.get("/v1/integrations", headers=headers)
         assert r_ints.status_code == 200
         ids = {item["id"] for item in r_ints.json()}
-        assert {"google_workspace", "microsoft_365", "whatsapp", "telegram", "linkedin"}.issubset(ids)
+        assert {"google_workspace", "microsoft_365", "whatsapp", "telegram", "linkedin"}.issubset(
+            ids
+        )
 
         r_cfg = await client.post(
             "/v1/integrations/google_workspace/configure",
