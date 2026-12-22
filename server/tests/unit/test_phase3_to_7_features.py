@@ -152,6 +152,47 @@ async def test_workspace_memory_skills_channels_browser_and_pwa() -> None:
         assert r_disc.status_code == 200
         assert r_disc.json()["connected"] is False
 
+        # 8. معالج الإعداد الأولي (Setup Wizard) + حساب المدير + مشاركة Web Client
+        r_st = await client.get("/v1/setup/status")
+        assert r_st.status_code == 200
+        assert r_st.json()["completed"] is False
+
+        r_adm = await client.post(
+            "/v1/setup/admin",
+            json={"username": "owner", "password": "StrongPassword123"},
+        )
+        assert r_adm.status_code == 201
+        assert r_adm.json()["username"] == "owner"
+
+        r_bad_login = await client.post(
+            "/v1/auth/login",
+            json={"username": "owner", "password": "wrong"},
+        )
+        assert r_bad_login.status_code == 401
+
+        r_ok_login = await client.post(
+            "/v1/auth/login",
+            json={"username": "owner", "password": "StrongPassword123"},
+        )
+        assert r_ok_login.status_code == 200
+        adm_headers = {"Authorization": f"Bearer {r_ok_login.json()['access_token']}"}
+
+        r_pref = await client.post(
+            "/v1/setup/preferences",
+            headers=adm_headers,
+            json={
+                "language": "ar",
+                "web_client_sharing": True,
+                "public_url": "https://sanad.example.com",
+            },
+        )
+        assert r_pref.status_code == 200
+        assert r_pref.json()["web_client_sharing"] is True
+
+        r_done = await client.post("/v1/setup/complete", headers=adm_headers)
+        assert r_done.status_code == 200
+        assert r_done.json()["completed"] is True
+
 
 def test_safe_updater_backup_and_rollback() -> None:
     """التحقق من النسخ الاحتياطي التلقائي والاسترجاع (Rollback) عند فشل التحديث."""

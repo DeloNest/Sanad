@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiFetch, loginPasskey, registerPasskey } from './api';
+import { apiFetch, loginPasskey } from './api';
+import { QrBox } from './QrBox';
+import { SetupStatus, SetupWizard } from './SetupWizard';
 
 type SectionId =
   | 'home'
@@ -203,6 +205,11 @@ function formatBytes(bytes: number): string {
 
 export function App() {
   const [authState, setAuthState] = useState<'checking' | 'setup' | 'login' | 'ready'>('checking');
+  const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
+  const [loginUser, setLoginUser] = useState('');
+  const [loginPass, setLoginPass] = useState('');
+  const [webClientSharing, setWebClientSharing] = useState(true);
+  const [publicUrl, setPublicUrl] = useState('');
   const [authErr, setAuthErr] = useState('');
   const [section, setSection] = useState<SectionId>('home');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -263,9 +270,13 @@ export function App() {
 
   const checkAuth = useCallback(async () => {
     try {
-      const st = await apiFetch<{ has_passkeys: boolean; authenticated: boolean }>('/v1/auth/passkey/status');
-      if (st.authenticated) setAuthState('ready');
-      else setAuthState(st.has_passkeys ? 'login' : 'setup');
+      const st = await apiFetch<SetupStatus>('/v1/setup/status');
+      setSetupStatus(st);
+      setWebClientSharing(st.web_client_sharing);
+      setPublicUrl(st.public_url || '');
+      if (!st.completed) setAuthState('setup');
+      else if (st.authenticated) setAuthState('ready');
+      else setAuthState('login');
     } catch {
       setAuthState('login');
     }
@@ -317,11 +328,24 @@ export function App() {
     loadAll();
   }, [loadAll]);
 
+  async function handlePasswordLogin() {
+    setAuthErr('');
+    try {
+      await apiFetch('/v1/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username: loginUser.trim(), password: loginPass }),
+      });
+      setLoginPass('');
+      setAuthState('ready');
+    } catch (e: any) {
+      setAuthErr(e.message || 'بيانات الدخول غير صحيحة');
+    }
+  }
+
   async function handlePasskey() {
     setAuthErr('');
     try {
-      if (authState === 'setup') await registerPasskey('جهازي الرئيسي');
-      else await loginPasskey();
+      await loginPasskey();
       setAuthState('ready');
     } catch (e: any) {
       setAuthErr(e.message || 'تعذرت المصادقة');
@@ -472,20 +496,57 @@ export function App() {
   }
   const connectedIntegrationsCount = integrations.filter((i) => i.connected).length;
 
+  if (authState === 'checking') {
+    return (
+      <div className="h-full flex items-center justify-center p-6" style={{ background: 'var(--s-bg)' }}>
+        <div className="text-sm" style={{ color: 'var(--s-secondary)' }}>جاري التحميل...</div>
+      </div>
+    );
+  }
+
+  if (authState === 'setup' && setupStatus) {
+    return (
+      <SetupWizard
+        initialStatus={setupStatus}
+        onFinished={() => {
+          setAuthState('ready');
+          checkAuth();
+        }}
+      />
+    );
+  }
+
   if (authState !== 'ready') {
     return (
       <div className="h-full flex items-center justify-center p-6" style={{ background: 'var(--s-bg)' }}>
-        <div className="s-canvas p-8 max-w-sm w-full space-y-6 text-center">
-          <div className="space-y-1">
+        <div className="s-canvas p-8 max-w-sm w-full space-y-5">
+          <div className="space-y-1 text-center">
             <h1 className="text-lg font-semibold">تسجيل الدخول</h1>
-            <p className="text-sm" style={{ color: 'var(--s-secondary)' }}>
-              {authState === 'setup' ? 'أنشئ مفتاح مرور لتأمين حسابك' : 'سجّل الدخول بمفتاح المرور'}
-            </p>
+            <p className="text-xs" style={{ color: 'var(--s-secondary)' }}>أدخل بيانات المدير أو استخدم مفتاح المرور</p>
           </div>
           {authErr && <div className="text-xs px-3 py-2 rounded-xl" style={{ background: 'var(--s-danger-bg)', color: 'var(--s-danger)' }}>{authErr}</div>}
-          <button onClick={handlePasskey} className="w-full py-2.5 text-sm s-btn-primary">
-            {authState === 'setup' ? 'إنشاء Passkey' : 'دخول بـ Passkey'}
-          </button>
+          <div className="space-y-3">
+            <input
+              value={loginUser}
+              onChange={(e) => setLoginUser(e.target.value)}
+              placeholder="اسم المستخدم"
+              dir="ltr"
+              className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
+            />
+            <input
+              type="password"
+              value={loginPass}
+              onChange={(e) => setLoginPass(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handlePasswordLogin(); }}
+              placeholder="كلمة المرور"
+              dir="ltr"
+              className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
+            />
+            <button onClick={handlePasswordLogin} className="w-full py-2.5 text-sm s-btn-primary">دخول</button>
+          </div>
+          {setupStatus?.has_passkeys && (
+            <button onClick={handlePasskey} className="w-full py-2.5 text-xs s-btn-ghost">دخول عبر Passkey</button>
+          )}
         </div>
       </div>
     );
@@ -1225,7 +1286,12 @@ export function App() {
                   <h2 className="text-sm font-semibold">الأجهزة المقترنة</h2>
                   <button onClick={async () => { const r = await apiFetch<{ code: string }>('/v1/web/pairing-code', { method: 'POST' }); setPairingCode(r.code); }} className="px-4 py-1.5 text-xs s-btn-ghost">ربط جهاز جديد</button>
                 </div>
-                {pairingCode && <div className="p-3.5 rounded-2xl font-mono text-sm text-center" dir="ltr" style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-border)' }}>{pairingCode}</div>}
+                {pairingCode && (
+                  <QrBox
+                    serverUrl={(publicUrl.trim() || setupStatus?.lan_url || window.location.origin).replace(/\/$/, '')}
+                    code={pairingCode}
+                  />
+                )}
                 <div className="space-y-1">
                   {devices.map((d) => (
                     <div key={d.id} className="s-row px-3.5 py-3 flex items-center justify-between gap-3">
@@ -1236,6 +1302,45 @@ export function App() {
                       {!d.revoked_at && <button onClick={async () => { await apiFetch(`/v1/security/devices/${d.id}/revoke`, { method: 'POST' }); notify('تم إلغاء الجهاز'); loadAll(); }} className="px-3.5 py-1 text-xs s-btn-danger">إلغاء</button>}
                     </div>
                   ))}
+                </div>
+              </div>
+
+              <div className="s-card p-5 space-y-4">
+                <label className="flex items-center justify-between gap-3 text-sm cursor-pointer">
+                  <div>
+                    <div className="font-semibold">مشاركة نسخة Client عبر المتصفح</div>
+                    <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>إتاحة الوصول لواجهة الويب من أجهزتك عبر الشبكة أو رابط خارجي</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={webClientSharing}
+                    onChange={(e) => setWebClientSharing(e.target.checked)}
+                  />
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    value={publicUrl}
+                    onChange={(e) => setPublicUrl(e.target.value)}
+                    placeholder="رابط الوصول الخارجي (اختياري)"
+                    dir="ltr"
+                    className="flex-1 px-3.5 py-2 text-xs s-input font-mono"
+                  />
+                  <button
+                    onClick={async () => {
+                      await apiFetch('/v1/setup/preferences', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          language: setupStatus?.language || 'ar',
+                          web_client_sharing: webClientSharing,
+                          public_url: publicUrl.trim(),
+                        }),
+                      });
+                      notify('تم حفظ إعدادات المشاركة');
+                    }}
+                    className="px-4 py-2 text-xs s-btn-primary shrink-0"
+                  >
+                    حفظ
+                  </button>
                 </div>
               </div>
 

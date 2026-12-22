@@ -19,6 +19,7 @@ from app.api.integrations import router as integrations_router
 from app.api.pairing import router as pairing_router
 from app.api.policies import router as policies_router
 from app.api.security import router as security_router
+from app.api.setup import router as setup_router
 from app.api.workspace import router as workspace_router
 from app.api.ws import router as ws_router
 from app.config import settings
@@ -149,6 +150,7 @@ def create_app() -> FastAPI:
     app.include_router(browser_router)
     app.include_router(channels_router)
     app.include_router(integrations_router)
+    app.include_router(setup_router)
     app.include_router(briefings_router)
     app.include_router(audio_router)
     app.include_router(files_router)

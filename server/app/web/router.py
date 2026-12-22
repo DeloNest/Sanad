@@ -1,5 +1,6 @@
 """مسار واجهة الويب ولوحة التحكم المركزية لسند (Web Dashboard & Pairing Hub)."""
 
+import os
 import secrets
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -351,10 +352,17 @@ async def download_apk() -> FileResponse:
     raise HTTPException(status_code=404, detail="APK file not found on server")
 
 
+def _web_dist_dir() -> Path:
+    env_dist = os.environ.get("SANAD_WEB_DIST", "").strip()
+    if env_dist:
+        return Path(env_dist)
+    return Path(__file__).resolve().parents[3] / "web" / "dist"
+
+
 @router.get("/", response_class=HTMLResponse)
 async def serve_dashboard() -> HTMLResponse:
     """تقديم واجهة سند PWA المبنية محلياً من web/dist مع التراجع الآمن إن لم تُبنَ بعد."""
-    dist_index = Path(__file__).resolve().parents[3] / "web" / "dist" / "index.html"
+    dist_index = _web_dist_dir() / "index.html"
     if dist_index.is_file():
         return HTMLResponse(content=dist_index.read_text(encoding="utf-8"))
     return HTMLResponse(content=get_dashboard_html())
@@ -362,8 +370,9 @@ async def serve_dashboard() -> HTMLResponse:
 
 @router.get("/manifest.json")
 async def serve_manifest() -> FileResponse:
+    dist_dir = _web_dist_dir()
     root = Path(__file__).resolve().parents[3] / "web"
-    for candidate in (root / "dist" / "manifest.json", root / "public" / "manifest.json"):
+    for candidate in (dist_dir / "manifest.json", root / "public" / "manifest.json"):
         if candidate.is_file():
             return FileResponse(str(candidate), media_type="application/manifest+json")
     raise HTTPException(status_code=404, detail="manifest not found")
@@ -371,8 +380,9 @@ async def serve_manifest() -> FileResponse:
 
 @router.get("/sw.js")
 async def serve_sw() -> FileResponse:
+    dist_dir = _web_dist_dir()
     root = Path(__file__).resolve().parents[3] / "web"
-    for candidate in (root / "dist" / "sw.js", root / "public" / "sw.js"):
+    for candidate in (dist_dir / "sw.js", root / "public" / "sw.js"):
         if candidate.is_file():
             return FileResponse(str(candidate), media_type="application/javascript")
     raise HTTPException(status_code=404, detail="sw not found")
@@ -380,7 +390,7 @@ async def serve_sw() -> FileResponse:
 
 @router.get("/assets/{asset_path:path}")
 async def serve_web_assets(asset_path: str) -> FileResponse:
-    assets_root = (Path(__file__).resolve().parents[3] / "web" / "dist" / "assets").resolve()
+    assets_root = (_web_dist_dir() / "assets").resolve()
     target = (assets_root / asset_path).resolve()
     try:
         target.relative_to(assets_root)

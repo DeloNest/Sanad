@@ -1,110 +1,91 @@
-# 🤖 سند (Sanad) — السكرتير الشخصي الذكي (Personal AI Secretary)
+# Sanad
 
-[![Release](https://img.shields.io/github/v/release/DeloNest/Sanad?display_name=tag&include_prereleases&style=flat-square&color=2ea44f)](https://github.com/DeloNest/Sanad/releases)
-[![Android](https://img.shields.io/badge/Android-11%2B%20(API%2030%2B)-green?style=flat-square&logo=android)](https://developer.android.com)
-[![Python](https://img.shields.io/badge/Python-3.12-blue?style=flat-square&logo=python)](https://www.python.org)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=flat-square&logo=fastapi)](https://fastapi.tiangolo.com)
-[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker)](https://www.docker.com)
-[![Obtainium](https://img.shields.io/badge/Obtainium-Add%20to%20Obtainium-purple?style=flat-square&logo=android)](obtainium://app/https://github.com/DeloNest/Sanad)
+[![Release](https://img.shields.io/github/v/release/DeloNest/Sanad?style=flat-square&color=18181b)](https://github.com/DeloNest/Sanad/releases)
+[![License](https://img.shields.io/badge/Self--Hosted-Private-18181b?style=flat-square)](#)
+[![Obtainium](https://img.shields.io/badge/Android-Obtainium-18181b?style=flat-square)](obtainium://add/https://github.com/DeloNest/Sanad)
 
-**سند** هو سكرتير ذكاء اصطناعي شخصي متكامل ومستضاف ذاتياً (Self-Hosted)، مصمم للعمل في خادمك المنزلي مع تطبيق أندرويد خاص مبني بلغة Kotlin وJetpack Compose. يقوم بجمع الإشعارات والرسائل والمكالمات الواردة بأمان، وتلخيصها وتصنيفها حسب الأولوية والعائلة، وصياغة الردود والمستندات ولا ينفّذ أي إجراء خارجي إلا بعد اعتمادك وموافقتك البشرية الصريحة (**Human-in-the-Loop**).
+A self-hosted personal assistant platform built around privacy, explicit user approval, and full control over models, integrations, and connected devices.
 
 ---
 
-## 📱 تطبيق الأندرويد والتحديث التلقائي عبر Obtainium
+## Architecture
 
-تطبيق سند مصمم خصيصاً ليدعم التثبيت والتحديث التلقائي المباشر من المصدر عبر تطبيق **[Obtainium](https://github.com/ImranR98/Obtainium)** دون الحاجة إلى متجر Google Play.
+Sanad is divided into two distinct components:
 
-### 🚀 خطوات إضافة التطبيق إلى Obtainium:
+### 1. Host
+The core engine that runs on your own machine or server, manages model connections, encrypted secrets, tasks, memory, integrations, and approval policies, and provides a guided **Setup Wizard** on first launch.
 
-1. حمّل وثبّت تطبيق **Obtainium** على هاتفك (من [صفحة إصدارات Obtainium](https://github.com/ImranR98/Obtainium/releases)).
-2. افتح تطبيق Obtainium واضغط على **«Add App»** (إضافة تطبيق).
-3. ضع رابط المستودع في خانة الرابط:
+- **Windows:** Native desktop application installed via `SanadSetup.exe` with system tray integration and automatic browser setup wizard (no Docker or manual scripts required).
+- **Linux Server:** Headless web service installed via `.deb` (`systemd`) or Docker (`amd64` / `arm64`).
+- **Web Client Sharing:** From the Host settings, you can enable sharing the Web Client interface over your local network or a custom domain / tunnel so it can be accessed from any browser.
+
+### 2. Client
+The interface used to interact with your Host, review approvals, and sync notifications.
+
+- **Android Client:** Native Kotlin / Jetpack Compose app supporting QR code pairing, RemoteInput message replies, biometric confirmation for sensitive actions, and automatic updates via Obtainium.
+- **Web Client:** Responsive browser interface served directly from the Host when Web Client sharing is enabled.
+
+---
+
+## Installation
+
+### Host — Windows
+1. Download `SanadSetup-v*.exe` from the [Releases](https://github.com/DeloNest/Sanad/releases) page.
+2. Run the installer. Sanad Host starts in the system tray and opens the Setup Wizard automatically.
+3. Follow the 4-step Setup Wizard:
+   - Create the administrator username and password.
+   - Connect one or more model providers (DeepSeek, Claude, OpenAI, Gemini, OpenRouter, Groq, or local Ollama).
+   - Choose language, preferences, and Web Client sharing options.
+   - Scan the pairing QR code from the Android Client.
+
+### Host — Linux Server (Web)
+Install the `.deb` package on Debian / Ubuntu:
+
+```bash
+curl -LO https://github.com/DeloNest/Sanad/releases/latest/download/sanad_2.0.2_all.deb
+sudo dpkg -i sanad_2.0.2_all.deb
+```
+
+Or deploy via Docker Compose (`amd64` / `arm64`):
+
+```bash
+cd deploy
+cp .env.example .env
+docker compose up -d
+```
+
+Open `http://<server-ip>:8000` in your browser to complete the Setup Wizard.
+
+### Client — Android (Obtainium)
+1. Install [Obtainium](https://github.com/ImranR98/Obtainium/releases) on your Android device.
+2. Tap **Add App** and enter:
    ```text
    https://github.com/DeloNest/Sanad
    ```
-4. اضغط على **«Add»**؛ سيقوم Obtainium فوراً بجلب أحدث ملف `Sanad.apk` وتثبيته.
-5. سيتولى Obtainium إشعارك وتحديث التطبيق تلقائياً في الخلفية عند صدور أي إصدار جديد!
-
-> [!TIP]
-> **إذا كان المستودع خاصاً (Private):**
-> ادخل إلى إعدادات Obtainium -> فعّل خيار `Use GitHub Credentials` وأدخل توكن GitHub الشخصي (Personal Access Token) بصلاحية `repo`.
+3. Obtainium automatically downloads `Sanad.apk` and keeps the app updated on every release.
+4. Open Sanad on Android and scan the QR code shown in the Host Setup Wizard or Security settings.
 
 ---
 
-## ✨ المميزات الرئيسية لسند
+## Core Capabilities
 
-- **🛡️ الاعتماد البشري الصارم (HITL - Human-in-the-Loop):**
-  لا يرسل السكرتير أي رد أو بريد أو ملف إلا بعد عرض بطاقة مراجعة تفاعلية (HitlCard) عليك لتعتمدها أو تعدلها، مع دعم تأكيد البصمة الحيوية (Biometrics) للعمليات الحساسة.
-- **💬 الرد المباشر عبر إشعارات النظام (RemoteInput Gateway):**
-  الردود على واتساب وتيليجرام وSMS تُنفّذ محلياً من نفس التطبيقات الرسمية عبر خدمة النظام الآمنة، بدون أي روبوتات غير رسمية قد تعرض حساباتك للحظر.
-- **🌅 الإيجاز الصباحي وسيناريو الاستيقاظ:**
-  عند سؤالك «وش صار اليوم؟» أو عند حلول موعد الإيجاز الصباحي المجدول (07:30 صباحاً)، يقدم لك ملخصاً مقسماً:
-  - ⚡ **عاجل والعائلة**
-  - 📞 **المكالمات الفائتة**
-  - 💬 **الرسائل بانتظار الرد**
-  - ℹ️ **تنبيهات ومعلومات عامة**
-- **📄 توليد وقراءة المستندات المكتبية:**
-  - توليد ملفات Word (`.docx`) وجداول Excel (`.xlsx`) وعروض PowerPoint (`.pptx`) باللغة العربية واتجاه RTL.
-  - إرفاق المستندات وقراءتها وتحليلها واستخراج نصوصها عبر الجوال.
-- **🎙️ الأوامر الصوتية والتفريغ (STT):**
-  دعم الأوامر الصوتية والتفريغ السريع عبر نماذج Whisper المتوافقة محلياً، مع نطق الإيجاز صوتياً (TTS).
-- **🔒 الخصوصية والحماية الكاملة:**
-  - تصفية وحجب الأسرار والـ OTP تلقائياً عبر محرك DLP.
-  - تشفير الجلسات والمفاتيح في Android Keystore وAES-GCM.
-  - سجل تدقيق غير قابل للتلاعب مشفر بسلسلة تجزئة (Hash Chain).
+- **Human-in-the-Loop Approvals:** External actions (sending messages, emails, or executing high-risk tools) require explicit approval bound to the exact recipient and payload hash.
+- **Multi-Provider Models:** Configure and test DeepSeek, Claude, OpenAI, Gemini, OpenRouter, Groq, and Ollama with fallback chains and daily usage tracking.
+- **Integrations:** Connect external services (Google Workspace, Microsoft 365, WhatsApp, Telegram Business Bot, IMAP/SMTP Email, LinkedIn, Notion, GitHub, and custom MCP endpoints) with AES-256-GCM encrypted credential storage.
+- **Isolated Browser:** Dedicated headless Chromium profile separate from your personal browser, with live frame viewing, manual takeover for login/QR/CAPTCHA, domain allowlist, and SSRF protection.
+- **Persistent Memory & Scheduling:** View, edit, and delete stored preferences and schedule recurring tasks in natural language.
+- **Security Controls:** Administrator login and Passkey (WebAuthn) support, QR device pairing, instant device revocation, emergency kill switch, and hash-chained audit logs.
 
 ---
 
-## 🛠️ تشغيل الخادم المنزلي (Server Deployment)
-
-### المتطلبات:
-- Docker و Docker Compose.
-- نظام تشغيل Linux / ZimaOS / CasaOS / Ubuntu.
-- اتصال محلي أو نفق Cloudflare Tunnel.
-
-### خطوات التشغيل السريع:
-
-```bash
-# 1. الدخول لمجلد النشر
-cd deploy
-
-# 2. إنشاء ملف الإعدادات
-cp .env.example .env
-
-# 3. تشغيل الحاويات
-docker compose up -d --build
-```
-
-### فحص صحة النظام وتشخيص السيرفر:
-
-يحتوي مجلد `scripts/` على أدوات تشخيص وصيانة متكاملة:
-
-```bash
-# فحص صحة الحاويات والخدمات وقاعدة البيانات
-./scripts/health_check.sh
-
-# أخذ نسخة احتياطية فورية متسقة من قاعدة البيانات
-./scripts/backup.sh
-
-# استعادة نسخة احتياطية
-./scripts/restore.sh /path/to/backup.tar.gz
-```
-
----
-
-## 📁 هيكل المستودع
+## Repository Structure
 
 ```text
-├── android/          # تطبيق أندرويد (Kotlin + Jetpack Compose + Room/WorkManager)
-├── server/           # خادم بايثون (FastAPI, Worker, LLM Agent Loop, HITL Engine)
-├── deploy/           # إعدادات Docker Compose و CasaOS والنفق
-├── scripts/          # سكربتات النسخ الاحتياطي والفحص الصحي والاستعادة
-├── docs/             # التوثيق الشامل، سجل التقدم، القرارات المعمارية (ADR)
-└── shared/           # المخططات المشتركة وبروتوكولات الرسائل (Schemas)
+├── server/       # Host core (FastAPI, async task queue, approvals, security, integrations)
+├── web/          # Setup Wizard and Web Client (React, TypeScript, Vite)
+├── android/      # Android Client (Kotlin, Jetpack Compose, Obtainium)
+├── installers/   # Windows native installer (.exe / Inno Setup) and Linux server package (.deb)
+├── deploy/       # Docker Compose configuration and update script
+├── scripts/      # Backup, restore, and safe update with automatic rollback
+└── shared/       # Shared design tokens and schemas
 ```
-
----
-
-## 📄 الترخيص
-تم تطوير هذا المشروع للاستخدام الشخصي المستضاف ذاتياً وفق معايير الأمان والخصوصية الصارمة.
