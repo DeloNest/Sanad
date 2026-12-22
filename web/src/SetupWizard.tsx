@@ -33,8 +33,9 @@ export function SetupWizard({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
-  // Step 1: Admin
-  const [username, setUsername] = useState('admin');
+  // Step 1: Admin (create or resume login if admin already exists from interrupted setup)
+  const isResumeLogin = initialStatus.has_admin && !initialStatus.authenticated;
+  const [username, setUsername] = useState(isResumeLogin ? '' : 'admin');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
@@ -66,6 +67,26 @@ export function SetupWizard({
 
   async function submitAdmin() {
     setErr('');
+    if (isResumeLogin) {
+      if (!username.trim() || !password) {
+        setErr('أدخل اسم المستخدم وكلمة المرور لمتابعة الإعداد');
+        return;
+      }
+      setBusy(true);
+      try {
+        await apiFetch('/v1/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ username: username.trim(), password }),
+        });
+        setStep(2);
+      } catch (e: any) {
+        setErr(e.message || 'اسم المستخدم أو كلمة المرور غير صحيحة');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     if (username.trim().length < 3) {
       setErr('اسم المستخدم يجب أن يكون 3 أحرف على الأقل');
       return;
@@ -243,9 +264,13 @@ export function SetupWizard({
         {step === 1 && (
           <div className="space-y-5">
             <div>
-              <h2 className="text-base font-semibold">إنشاء حساب المدير</h2>
+              <h2 className="text-base font-semibold">
+                {isResumeLogin ? 'تسجيل الدخول لمتابعة الإعداد' : 'إنشاء حساب المدير'}
+              </h2>
               <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
-                استخدم هذه البيانات لإدارة الخادم والدخول من أي متصفح
+                {isResumeLogin
+                  ? 'تم إنشاء حساب المدير مسبقاً؛ سجّل الدخول لمتابعة باقي خطوات الإعداد'
+                  : 'استخدم هذه البيانات لإدارة الخادم والدخول من أي متصفح'}
               </p>
             </div>
             <div className="space-y-3">
@@ -265,29 +290,35 @@ export function SetupWizard({
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && isResumeLogin) submitAdmin(); }}
                   dir="ltr"
                   placeholder="••••••••"
                   className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
                 />
               </div>
-              <div className="space-y-1">
-                <label className="block text-xs" style={{ color: 'var(--s-secondary)' }}>تأكيد كلمة المرور</label>
-                <input
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  dir="ltr"
-                  placeholder="••••••••"
-                  className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
-                />
-              </div>
+              {!isResumeLogin && (
+                <div className="space-y-1">
+                  <label className="block text-xs" style={{ color: 'var(--s-secondary)' }}>تأكيد كلمة المرور</label>
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') submitAdmin(); }}
+                    dir="ltr"
+                    placeholder="••••••••"
+                    className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
+                  />
+                </div>
+              )}
             </div>
             <div className="flex items-center justify-between gap-3 pt-2">
-              <button disabled={busy} onClick={submitPasskeyInstead} className="px-4 py-2.5 text-xs s-btn-ghost">
-                أو استخدم Passkey
-              </button>
+              {!isResumeLogin ? (
+                <button disabled={busy} onClick={submitPasskeyInstead} className="px-4 py-2.5 text-xs s-btn-ghost">
+                  أو استخدم Passkey
+                </button>
+              ) : <span />}
               <button disabled={busy} onClick={submitAdmin} className="px-6 py-2.5 text-sm s-btn-primary">
-                {busy ? 'جاري الحفظ...' : 'التالي'}
+                {busy ? 'جاري التحقق...' : isResumeLogin ? 'دخول ومتابعة' : 'التالي'}
               </button>
             </div>
           </div>

@@ -126,6 +126,19 @@ Multi-architecture image published automatically to GitHub Container Registry (`
    networks:
      internal:
        internal: false
+
+   x-casaos:
+     architectures: [amd64, arm64]
+     main: core
+     title:
+       en_us: Sanad
+     tagline:
+       en_us: Self-hosted personal assistant
+     icon: https://raw.githubusercontent.com/DeloNest/Sanad/main/web/public/icon-512.png
+     category: Utilities
+     port_map: "8000"
+     scheme: http
+     index: /
    ```
 3. Start the containers:
    ```bash

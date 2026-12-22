@@ -55,3 +55,25 @@ volumes:
 networks:
   internal:
     internal: false
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: core
+  title:
+    en_us: Sanad
+    ar_sa: سند
+  tagline:
+    en_us: Self-hosted personal assistant
+    ar_sa: المساعد الشخصي ذاتي الاستضافة
+  description:
+    en_us: Self-hosted personal assistant platform with explicit approval controls, multi-provider models, and Android/Web clients.
+    ar_sa: منصة المساعد الشخصي ذاتي الاستضافة مع اعتماد بشري صريح ودعم متعدد النماذج.
+  icon: https://raw.githubusercontent.com/DeloNest/Sanad/main/web/public/icon-512.png
+  category: Utilities
+  author: DeloNest
+  developer: DeloNest
+  port_map: "8000"
+  scheme: http
+  index: /

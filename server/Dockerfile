@@ -22,6 +22,11 @@ COPY server/app ./app
 RUN uv sync --frozen --no-dev
 
 FROM python:3.12-slim AS runner
+LABEL org.opencontainers.image.title="Sanad" \
+      org.opencontainers.image.description="Self-hosted personal assistant" \
+      org.opencontainers.image.source="https://github.com/DeloNest/Sanad" \
+      org.opencontainers.image.icon="https://raw.githubusercontent.com/DeloNest/Sanad/main/web/public/icon-512.png" \
+      io.casaos.icon="https://raw.githubusercontent.com/DeloNest/Sanad/main/web/public/icon-512.png"
 WORKDIR /app
 
 RUN groupadd -g 10001 secretary && \
