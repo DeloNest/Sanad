@@ -431,6 +431,27 @@ async def serve_sw() -> FileResponse:
     raise HTTPException(status_code=404, detail="sw not found")
 
 
+@router.get("/favicon.ico")
+async def serve_favicon() -> FileResponse:
+    dist_dir = _web_dist_dir()
+    root = Path(__file__).resolve().parents[3] / "web"
+    for candidate in (dist_dir / "favicon.ico", root / "public" / "favicon.ico"):
+        if candidate.is_file():
+            return FileResponse(str(candidate), media_type="image/x-icon")
+    raise HTTPException(status_code=404, detail="favicon not found")
+
+
+@router.get("/icon-192.png")
+@router.get("/icon-512.png")
+async def serve_pwa_icon(asset_name: str = "icon-192.png") -> FileResponse:
+    dist_dir = _web_dist_dir()
+    root = Path(__file__).resolve().parents[3] / "web"
+    for candidate in (dist_dir / asset_name, root / "public" / asset_name):
+        if candidate.is_file():
+            return FileResponse(str(candidate), media_type="image/png")
+    raise HTTPException(status_code=404, detail="icon not found")
+
+
 @router.get("/assets/{asset_path:path}")
 async def serve_web_assets(asset_path: str) -> FileResponse:
     assets_root = (_web_dist_dir() / "assets").resolve()

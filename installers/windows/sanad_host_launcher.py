@@ -159,12 +159,22 @@ def main() -> None:
 
     try:
         import pystray
-        from PIL import Image, ImageDraw
+        from PIL import Image
 
-        img = Image.new("RGB", (64, 64), color=(13, 13, 15))
-        draw = ImageDraw.Draw(img)
-        draw.rounded_rectangle((8, 8, 56, 56), radius=14, fill=(244, 244, 246))
-        draw.rounded_rectangle((22, 22, 42, 42), radius=6, fill=(13, 13, 15))
+        img = None
+        exe_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+        exe_dir = Path(sys.executable).resolve().parent
+        for cand in (
+            exe_root / "sanad.ico",
+            exe_dir / "sanad.ico",
+            exe_dir / "_internal" / "sanad.ico",
+            Path(__file__).resolve().parent / "sanad.ico",
+        ):
+            if cand.is_file():
+                img = Image.open(cand)
+                break
+        if img is None:
+            img = Image.new("RGB", (64, 64), color=(13, 13, 15))
 
         menu = pystray.Menu(
             pystray.MenuItem("فتح لوحة التحكم", lambda *_: webbrowser.open(f"http://127.0.0.1:{port}")),
