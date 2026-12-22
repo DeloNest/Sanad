@@ -17,10 +17,17 @@ from pathlib import Path
 def _setup_logging(log_dir: Path) -> logging.Logger:
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / "host.log"
+    # في تطبيقات PyInstaller (--noconsole) تكون sys.stdout و sys.stderr قيمتهما None
+    # مما يسبب انهيار uvicorn عند فحص sys.stdout.isatty()
+    if sys.stdout is None:
+        sys.stdout = open(log_file, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+    if sys.stderr is None:
+        sys.stderr = open(log_file, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",
         handlers=[logging.FileHandler(log_file, encoding="utf-8")],
+        force=True,
     )
     return logging.getLogger("sanad.windows")
 
@@ -106,7 +113,14 @@ def start_embedded_server(log: logging.Logger) -> threading.Thread:
             host = os.environ.get("HOST_BIND", "127.0.0.1")
             port = int(os.environ.get("PORT", "8000"))
             log.info("Starting Sanad Host on %s:%d", host, port)
-            uvicorn.run(fastapi_app, host=host, port=port, log_level="warning")
+            uvicorn.run(
+                fastapi_app,
+                host=host,
+                port=port,
+                log_config=None,
+                use_colors=False,
+                access_log=False,
+            )
         except Exception:
             log.error("Fatal error starting Sanad Host:\n%s", traceback.format_exc())
 

@@ -142,11 +142,13 @@ jobs:
 
           $commonArgs = @(
             "--noconfirm", "--noconsole", "--onedir",
+            "--icon", "installers/windows/sanad.ico",
             "--distpath", "installers/windows/dist",
             "--workpath", "installers/windows/build",
             "--paths", "server",
             "--paths", "installers/windows",
             "--add-data", "web/dist;web/dist",
+            "--add-data", "installers/windows/sanad.ico;.",
             "--collect-submodules", "app",
             "--collect-all", "uvicorn",
             "--collect-all", "fastapi",
