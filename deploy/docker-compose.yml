@@ -10,17 +10,19 @@ services:
       - "com.centurylinklabs.watchtower.enable=true"
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
     environment:
+      APP_ENV: "${APP_ENV:-prod}"
+      DATABASE_URL: "sqlite+aiosqlite:////data/sanad.db"
+      ENC_KEY: "${ENC_KEY:?Set ENC_KEY in .env (openssl rand -hex 32)}"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env (openssl rand -hex 32)}"
+      PEPPER: "${PEPPER:?Set PEPPER in .env (openssl rand -hex 32)}"
       EMBEDDED_WORKER: "true"
       AUTO_INIT_DB: "true"
       BROWSER_WS_ENDPOINT: "ws://browser:3000"
-    env_file: [.env]
     ports:
-      - "8000:8000"
-    secrets: [jwt_signing_key, enc_key, fcm_service_account, llm_key_a, llm_key_b, pepper]
+      - "${SANAD_PORT:-8000}:8000"
     volumes:
       - data:/data
       - exports:/exports
-      - ../web/dist:/web/dist:ro
     user: "10001:10001"
     read_only: true
     tmpfs: ["/tmp"]
@@ -34,7 +36,6 @@ services:
     restart: unless-stopped
     networks: [internal]
 
-  # حاوية المتصفح المعزولة (Playwright Chromium بملف دائم منفصل تماماً عن جهازك)
   browser:
     image: mcr.microsoft.com/playwright/python:v1.51.0-noble
     command: ["npx", "-y", "playwright@1.51.0", "run-server", "--port", "3000", "--host", "0.0.0.0"]
@@ -54,17 +55,3 @@ volumes:
 networks:
   internal:
     internal: false
-
-secrets:
-  jwt_signing_key:
-    file: ./secrets/jwt_signing_key
-  enc_key:
-    file: ./secrets/enc_key
-  pepper:
-    file: ./secrets/pepper
-  fcm_service_account:
-    file: ./secrets/fcm_service_account.json
-  llm_key_a:
-    file: ./secrets/llm_key_a
-  llm_key_b:
-    file: ./secrets/llm_key_b

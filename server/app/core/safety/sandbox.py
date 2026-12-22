@@ -2,6 +2,7 @@
 
 import ipaddress
 import re
+import socket
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
@@ -24,12 +25,25 @@ _BLOCKED_HOSTNAMES = {
 }
 
 
+def _is_ip_internal(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
 def validate_outbound_url(
     url: str,
     allowlist: list[str] | None = None,
     allow_local_llm: bool = False,
 ) -> tuple[bool, str]:
-    """التحقق من أمان الرابط الصادر ومنع الوصول للشبكة الداخلية وبيانات السحابة (SSRF)."""
+    """التحقق الصارم من أمان الرابط الصادر ضد SSRF عبر حل DNS وفحص كافة عناوين IP الناتجة."""
     try:
         parsed = urlparse(url.strip())
     except Exception:
@@ -38,7 +52,7 @@ def validate_outbound_url(
     if parsed.scheme not in ("http", "https"):
         return False, f"البروتوكول '{parsed.scheme}' غير مسموح (يُسمح فقط بـ http/https)"
 
-    hostname = (parsed.hostname or "").strip().lower()
+    hostname = (parsed.hostname or "").strip().lower().rstrip(".")
     if not hostname:
         return False, "الرابط يفتقد اسم النطاق"
 
@@ -46,28 +60,42 @@ def validate_outbound_url(
     if hostname in ("169.254.169.254", "metadata.google.internal", "metadata"):
         return False, "محجوب أمنياً: عنوان بيانات سحابية داخلية"
 
-    # فحص العناوين الخاصة/الداخلية
-    is_internal = hostname in _BLOCKED_HOSTNAMES or hostname.endswith(".local")
+    # حجب الصيغ الرقمية المموّهة (مثل 2130706433 أو 0x7f000001)
+    if hostname.isdigit() or hostname.startswith("0x"):
+        try:
+            num_ip = ipaddress.ip_address(int(hostname, 0))
+            if _is_ip_internal(num_ip) and not allow_local_llm:
+                return False, f"محجوب أمنياً: عنوان IP رقمي داخلي ({hostname})"
+        except ValueError:
+            return False, f"محجوب أمنياً: اسم نطاق رقمي غير صالح ({hostname})"
+
+    is_internal = (
+        hostname in _BLOCKED_HOSTNAMES
+        or hostname.endswith(".local")
+        or hostname.endswith(".internal")
+    )
     if not is_internal:
         try:
             ip = ipaddress.ip_address(hostname)
-            if (
-                ip.is_private
-                or ip.is_loopback
-                or ip.is_link_local
-                or ip.is_multicast
-                or ip.is_reserved
-                or ip.is_unspecified
-            ):
+            if _is_ip_internal(ip):
                 is_internal = True
         except ValueError:
-            pass
+            # حل DNS وفحص جميع عناوين IP التي يرجعها النطاق (يمنع nip.io / DNS rebinding للداخل)
+            try:
+                infos = socket.getaddrinfo(hostname, None)
+                for info in infos:
+                    sock_ip = ipaddress.ip_address(info[4][0])
+                    if _is_ip_internal(sock_ip):
+                        is_internal = True
+                        break
+            except OSError:
+                pass
 
     if is_internal and not allow_local_llm:
         return False, f"محجوب أمنياً: لا يُسمح بالوصول للشبكة الداخلية ({hostname})"
 
     if allowlist:
-        allowed_lower = [d.strip().lower() for d in allowlist if d.strip()]
+        allowed_lower = [d.strip().lower().rstrip(".") for d in allowlist if d.strip()]
         if not any(hostname == d or hostname.endswith(f".{d}") for d in allowed_lower):
             return False, f"النطاق '{hostname}' غير مدرج في قائمة المواقع المسموحة"
 

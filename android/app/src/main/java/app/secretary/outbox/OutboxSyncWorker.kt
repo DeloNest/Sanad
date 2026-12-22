@@ -56,10 +56,9 @@ class OutboxSyncWorker(
         }
     }
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val httpClient by lazy {
+        app.secretary.core.network.TokenRefreshHelper.createAuthenticatedClient(applicationContext)
+    }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 

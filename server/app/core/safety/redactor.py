@@ -3,13 +3,21 @@
 import re
 from dataclasses import dataclass
 
+# جدول تحويل الأرقام العربية والهندية إلى أرقام ASCII قبل فحص OTP
+_ARABIC_DIGITS_MAP = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
 # 1. أنماط رموز التحقق والـ OTP (Secret - حظر التخزين التام R-09)
+_OTP_AR_WORDS = r"(?:رمز\s+(?:التحقق|التأكيد|التفعيل|الدخول|الأمان)|كود\s+(?:التحقق|التفعيل|الدخول|التأكيد)|كلمة\s+المرور\s+المؤقتة|الرمز\s+السري\s+المؤقت)"
+_OTP_EN_WORDS = (
+    r"(?:verification\s+code|security\s+code|login\s+code|passcode|one[- ]time\s+password|otp)"
+)
+
 OTP_ARABIC_PATTERN = re.compile(
-    r"(?:رمز\s+(?:التحقق|التأكيد|التفعيل)|كود\s+(?:التحقق|التفعيل)|كلمة\s+المرور\s+المؤقتة).*?\b([0-9]{4,8})\b",
+    rf"(?:{_OTP_AR_WORDS}.*?\b[0-9]{{4,8}}\b|\b[0-9]{{4,8}}\b.*?{_OTP_AR_WORDS})",
     re.IGNORECASE | re.DOTALL,
 )
 OTP_ENGLISH_PATTERN = re.compile(
-    r"(?:verification\s+code|security\s+code|one[- ]time\s+password|otp).*?\b([0-9]{4,8})\b",
+    rf"(?:{_OTP_EN_WORDS}.*?\b[0-9]{{4,8}}\b|\b[0-9]{{4,8}}\b.*?{_OTP_EN_WORDS})",
     re.IGNORECASE | re.DOTALL,
 )
 
@@ -45,8 +53,11 @@ def classify_and_redact(text: str) -> RedactionResult:
             is_otp=False,
         )
 
+    # تطبيع الأرقام العربية والهندية قبل فحص رموز التحقق OTP
+    normalized_digits = text.translate(_ARABIC_DIGITS_MAP)
+
     # 1. فحص رموز التحقق OTP (Secret - حظر الحفظ التام R-09)
-    if OTP_ARABIC_PATTERN.search(text):
+    if OTP_ARABIC_PATTERN.search(normalized_digits):
         return RedactionResult(
             classification="secret",
             should_store_content=False,
@@ -55,7 +66,7 @@ def classify_and_redact(text: str) -> RedactionResult:
             is_otp=True,
         )
 
-    if OTP_ENGLISH_PATTERN.search(text):
+    if OTP_ENGLISH_PATTERN.search(normalized_digits):
         return RedactionResult(
             classification="secret",
             should_store_content=False,

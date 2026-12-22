@@ -153,6 +153,17 @@ async def test_workspace_memory_skills_channels_browser_and_pwa() -> None:
         assert r_disc.json()["connected"] is False
 
         # 8. معالج الإعداد الأولي (Setup Wizard) + حساب المدير + مشاركة Web Client
+        from sqlalchemy import delete
+
+        from app.db.base import async_session_factory
+        from app.db.models import Setting
+
+        async with async_session_factory() as s_clean:
+            await s_clean.execute(
+                delete(Setting).where(Setting.key.in_(["sanad_admin_account", "sanad_host_config"]))
+            )
+            await s_clean.commit()
+
         r_st = await client.get("/v1/setup/status")
         assert r_st.status_code == 200
         assert r_st.json()["completed"] is False

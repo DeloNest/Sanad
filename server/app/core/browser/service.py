@@ -9,6 +9,7 @@
 """
 
 import base64
+import os
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -65,12 +66,20 @@ class SanadBrowserService:
 
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         self._playwright = await async_playwright().start()
-        self._context = await self._playwright.chromium.launch_persistent_context(
-            user_data_dir=str(self.profile_dir.resolve()),
-            headless=True,
-            viewport={"width": 1280, "height": 800},
-            locale="ar-SA",
-        )
+        ws_endpoint = os.environ.get("BROWSER_WS_ENDPOINT", "").strip()
+        if ws_endpoint:
+            browser = await self._playwright.chromium.connect(ws_endpoint)
+            self._context = await browser.new_context(
+                viewport={"width": 1280, "height": 800},
+                locale="ar-SA",
+            )
+        else:
+            self._context = await self._playwright.chromium.launch_persistent_context(
+                user_data_dir=str(self.profile_dir.resolve()),
+                headless=True,
+                viewport={"width": 1280, "height": 800},
+                locale="ar-SA",
+            )
         self._page = (
             self._context.pages[0] if self._context.pages else await self._context.new_page()
         )

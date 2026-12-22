@@ -67,20 +67,34 @@ async def process_due_jobs() -> int:
                             logger.info(
                                 "scheduled_message_dispatching", job_id=job.id, action_id=action.id
                             )
-                            # إرسال أمر التنفيذ للجهاز
+                            # إرسال أمر التنفيذ للجهاز بصيغة موحدة (action_id, version, kind, args)
+                            action_args = json.loads(action.args_json) if action.args_json else {}
                             exec_payload = {
-                                "command": "reply",
                                 "action_id": action.id,
-                                "app_package": payload.get("app_package"),
-                                "thread_key": payload.get("thread_key"),
-                                "text": payload.get("draft_text"),
+                                "version": action.version,
+                                "kind": "send_reply",
+                                "args": {
+                                    "app_package": action_args.get("app_package")
+                                    or payload.get("app_package"),
+                                    "thread_key": action_args.get("thread_key")
+                                    or payload.get("thread_key"),
+                                    "text": action_args.get("draft_text")
+                                    or action_args.get("text")
+                                    or payload.get("draft_text"),
+                                },
                             }
-                            target_device_id = action.decided_by_device or str(
-                                payload.get("device_id") or ""
+                            target_device_id = (
+                                action.decided_by_device
+                                if action.decided_by_device
+                                and action.decided_by_device != "web_owner"
+                                else str(payload.get("device_id") or "")
                             )
-                            if not target_device_id:
+                            if not target_device_id or target_device_id == "web_owner":
                                 stmt_dev = (
-                                    select(Device.id).where(Device.revoked_at.is_(None)).limit(1)
+                                    select(Device.id)
+                                    .where(Device.revoked_at.is_(None))
+                                    .order_by(Device.last_seen_at.desc())
+                                    .limit(1)
                                 )
                                 res_dev = await session.execute(stmt_dev)
                                 target_device_id = res_dev.scalar_one_or_none() or ""

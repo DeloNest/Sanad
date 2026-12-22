@@ -333,6 +333,49 @@ async def web_chat(
         ) from e
 
 
+class FetchModelsRequest(BaseModel):
+    base_url: str
+    api_key: str | None = None
+
+
+@router.post("/v1/web/models/fetch")
+async def fetch_provider_models(
+    req: FetchModelsRequest,
+    _actor: str = Depends(require_web_auth),
+) -> dict[str, Any]:
+    """جلب قائمة النماذج المتاحة حياً من المزود (بدلاً من الاعتماد على أسماء ثابتة قديمة)."""
+    import httpx
+
+    ok_url, reason = validate_outbound_url(req.base_url, allow_local_llm=True)
+    if not ok_url:
+        raise HTTPException(status_code=403, detail=reason)
+
+    base = req.base_url.strip().rstrip("/")
+    url = f"{base}/models"
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if req.api_key and req.api_key.strip():
+        headers["Authorization"] = f"Bearer {req.api_key.strip()}"
+        if "anthropic.com" in base:
+            headers["x-api-key"] = req.api_key.strip()
+            headers["anthropic-version"] = "2023-06-01"
+
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            resp = await client.get(url, headers=headers)
+            if resp.status_code != 200:
+                return {"ok": False, "models": [], "error": f"HTTP {resp.status_code}"}
+            data = resp.json()
+            raw_list = data.get("data") or data.get("models") or []
+            ids = [
+                str(m.get("id") or m.get("name"))
+                for m in raw_list
+                if isinstance(m, dict) and (m.get("id") or m.get("name"))
+            ]
+            return {"ok": True, "models": ids[:60]}
+    except Exception as e:
+        return {"ok": False, "models": [], "error": str(e)}
+
+
 @router.get("/download/app", response_class=FileResponse)
 @router.get("/app-debug.apk", response_class=FileResponse)
 async def download_apk() -> FileResponse:

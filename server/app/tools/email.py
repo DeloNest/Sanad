@@ -1,6 +1,5 @@
 """أدوات البريد الإلكتروني (Gmail Tools) (Section 10.4 & Section 11.5)."""
 
-import secrets
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -75,17 +74,16 @@ class GmailCreateDraftTool(BaseTool):
     risk_tier: int = 1
     executor: str = "server"
     returns_untrusted: bool = False
+    is_network_tool: bool = True
     args_model: type[BaseModel] = GmailCreateDraftArgs
 
     async def run(self, args: BaseModel, ctx: dict[str, Any]) -> dict[str, Any]:
         params = GmailCreateDraftArgs.model_validate(args.model_dump())
-        draft_id = f"draft_{secrets.token_hex(6)}"
         return {
-            "draft_id": draft_id,
             "recipient": params.recipient,
             "subject": params.subject,
-            "status": "draft_created",
-            "message": "تم حفظ المسودة في بريدك بنجاح، يمكنك مراجعتها وإرسالها لاحقاً",
+            "status": "not_connected",
+            "message": "حساب Gmail غير مربوط عبر OAuth بعد. اربط Google Workspace من صفحة الإضافات أولاً.",
         }
 
 
@@ -103,6 +101,7 @@ class GmailSendTool(BaseTool):
     risk_tier: int = 2
     executor: str = "server"
     returns_untrusted: bool = False
+    is_network_tool: bool = True
     args_model: type[BaseModel] = GmailSendArgs
 
     async def run(self, args: BaseModel, ctx: dict[str, Any]) -> dict[str, Any]:

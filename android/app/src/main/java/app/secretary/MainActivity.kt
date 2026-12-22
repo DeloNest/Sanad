@@ -233,7 +233,8 @@ class MainActivity : FragmentActivity() {
 
         val wsClient = SanadWebSocketClient(
             serverUrl = serverUrl.trimEnd('/'),
-            token = token
+            initialToken = token,
+            onTokenRefresh = { app.secretary.core.network.TokenRefreshHelper.refreshAccessTokenBlocking(applicationContext) }
         )
         wsClient.connect()
         activeWsClient = wsClient
@@ -266,7 +267,8 @@ class MainActivity : FragmentActivity() {
 
                 val wsClient = SanadWebSocketClient(
                     serverUrl = serverUrl.trimEnd('/'),
-                    token = session.accessToken
+                    initialToken = session.accessToken,
+                    onTokenRefresh = { app.secretary.core.network.TokenRefreshHelper.refreshAccessTokenBlocking(applicationContext) }
                 )
                 wsClient.connect()
                 activeWsClient = wsClient
@@ -282,14 +284,14 @@ class MainActivity : FragmentActivity() {
         execCommandsJob = lifecycleScope.launch {
             wsClient.events.collect { event ->
                 if (event is ServerWsEvent.ExecCommand) {
-                    if (event.kind == "send_notification_reply" || event.kind == "propose_reply") {
-                        val text = event.args.optString("text", "")
+                    if (event.kind == "send_notification_reply" || event.kind == "propose_reply" || event.kind == "send_reply") {
+                        val text = event.args.optString("text", "").ifBlank { event.args.optString("draft_text", "") }
                         val key = event.args.optString("thread_key", "")
                         val success = RemoteInputGateway.sendReply(this@MainActivity, key, text)
                         wsClient.sendDeviceExecResult(
                             actionId = event.actionId,
                             version = event.version,
-                            status = if (success) "success" else "failed",
+                            status = if (success) "SENT_VERIFIED" else "FAILED",
                             detail = if (success) "Dispatched via RemoteInput" else "Action key not found in active notifications"
                         )
                     }
@@ -345,7 +347,7 @@ fun PairingScreen(
     onOpenSpikes: () -> Unit
 ) {
     val context = LocalContext.current
-    val defaultUrl = if (savedServerUrl.isNotBlank()) savedServerUrl else "http://192.168.100.28:8000"
+    val defaultUrl = savedServerUrl.trim()
     var serverUrl by remember { mutableStateOf(defaultUrl) }
     var pairingCode by remember { mutableStateOf("") }
     var showAdvancedOptions by remember { mutableStateOf(false) }
@@ -560,7 +562,7 @@ fun PairingScreen(
                 value = serverUrl,
                 onValueChange = { serverUrl = it },
                 label = { Text("عنوان الخادم (Server URL)") },
-                placeholder = { Text("http://192.168.100.28:8000") },
+                placeholder = { Text("http://192.168.1.10:8000") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.Dns,

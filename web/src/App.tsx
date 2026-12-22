@@ -128,11 +128,11 @@ interface UpdateCheck {
 }
 
 const PROVIDER_CATALOG = [
-  { id: 'deepseek', name: 'DeepSeek', provider: 'openai_compat', base_url: 'https://api.deepseek.com/v1', models: ['deepseek-chat', 'deepseek-reasoner'] },
-  { id: 'anthropic', name: 'Claude (Anthropic)', provider: 'anthropic', base_url: 'https://api.anthropic.com/v1', models: ['claude-sonnet-4-20250514', 'claude-3-5-haiku-latest'] },
-  { id: 'openai', name: 'OpenAI', provider: 'openai_compat', base_url: 'https://api.openai.com/v1', models: ['gpt-4o', 'gpt-4o-mini', 'o3-mini'] },
+  { id: 'deepseek', name: 'DeepSeek', provider: 'openai_compat', base_url: 'https://api.deepseek.com/v1', models: ['deepseek-v3', 'deepseek-r1'] },
+  { id: 'anthropic', name: 'Claude (Anthropic)', provider: 'anthropic', base_url: 'https://api.anthropic.com/v1', models: ['claude-sonnet-4-5', 'claude-haiku-4-5'] },
+  { id: 'openai', name: 'OpenAI', provider: 'openai_compat', base_url: 'https://api.openai.com/v1', models: ['gpt-4.1', 'gpt-4.1-mini'] },
   { id: 'gemini', name: 'Gemini (Google)', provider: 'gemini', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai/', models: ['gemini-2.5-pro', 'gemini-2.5-flash'] },
-  { id: 'openrouter', name: 'OpenRouter', provider: 'openai_compat', base_url: 'https://openrouter.ai/api/v1', models: ['anthropic/claude-sonnet-4', 'deepseek/deepseek-r1'] },
+  { id: 'openrouter', name: 'OpenRouter', provider: 'openai_compat', base_url: 'https://openrouter.ai/api/v1', models: ['openrouter/auto'] },
   { id: 'groq', name: 'Groq', provider: 'openai_compat', base_url: 'https://api.groq.com/openai/v1', models: ['llama-3.3-70b-versatile'] },
   { id: 'ollama', name: 'Ollama (محلي)', provider: 'ollama', base_url: 'http://localhost:11434/v1', models: ['qwen2.5:7b', 'llama3.2'] },
 ];

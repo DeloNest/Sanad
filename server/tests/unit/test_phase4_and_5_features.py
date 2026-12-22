@@ -330,8 +330,8 @@ async def test_calendar_and_email_tools(db_session: AsyncSession) -> None:
         ),
         ctx,
     )
-    assert res_draft["status"] == "draft_created"
-    assert "draft_id" in res_draft
+    assert res_draft["status"] == "not_connected"
+    assert "message" in res_draft
 
     # 5. اختبار GmailSendTool (يتطلب اعتماداً بشرياً + تحذير للمستلم غير المسجل)
     send_tool = GmailSendTool()

@@ -4,6 +4,10 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import app.secretary.core.network.SanadWebSocketClient
+import app.secretary.core.network.ServerWsEvent
+import app.secretary.core.network.SessionManager
+import app.secretary.core.network.TokenRefreshHelper
 import app.secretary.gateway.RemoteInputGateway
 import app.secretary.outbox.OutboxDbHelper
 import app.secretary.outbox.OutboxSyncWorker
@@ -20,6 +24,7 @@ import java.util.TimeZone
 class NotificationCollectorService : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var bgWsClient: SanadWebSocketClient? = null
 
     companion object {
         private const val TAG = "NotificationCollector"
@@ -42,24 +47,58 @@ class NotificationCollectorService : NotificationListenerService() {
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to re-index active notifications", e)
             }
+            startBackgroundExecChannel()
         }
+    }
+
+    private fun startBackgroundExecChannel() {
+        val serverUrl = SessionManager.getServerUrl(applicationContext).trimEnd('/')
+        val token = SessionManager.getAccessToken(applicationContext)
+        if (serverUrl.isBlank() || token.isNullOrBlank()) return
+        bgWsClient?.disconnect()
+        val client = SanadWebSocketClient(
+            serverUrl = serverUrl,
+            initialToken = token,
+            onTokenRefresh = { TokenRefreshHelper.refreshAccessTokenBlocking(applicationContext) }
+        )
+        bgWsClient = client
+        client.connect()
+        serviceScope.launch {
+            client.events.collect { event ->
+                if (event is ServerWsEvent.ExecCommand) {
+                    if (event.kind == "send_notification_reply" || event.kind == "propose_reply" || event.kind == "send_reply") {
+                        val text = event.args.optString("text", "").ifBlank { event.args.optString("draft_text", "") }
+                        val key = event.args.optString("thread_key", "")
+                        val ok = RemoteInputGateway.sendReply(applicationContext, key, text)
+                        client.sendDeviceExecResult(
+                            actionId = event.actionId,
+                            version = event.version,
+                            status = if (ok) "SENT_VERIFIED" else "FAILED",
+                            detail = if (ok) "Dispatched via background RemoteInput" else "Action key not found"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        bgWsClient?.disconnect()
+        bgWsClient = null
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         super.onNotificationRemoved(sbn)
         if (sbn == null) return
-        val threadKey = "${sbn.packageName}:${sbn.id}"
-        RemoteInputGateway.removeAction(threadKey)
         RemoteInputGateway.removeAction(sbn.key)
     }
 
     private fun registerReplyActionIfAny(sbn: StatusBarNotification): Boolean {
         val notification = sbn.notification ?: return false
         val actions = notification.actions ?: return false
-        val threadKey = "${sbn.packageName}:${sbn.id}"
         for (action in actions) {
             if (action.remoteInputs != null && action.remoteInputs.isNotEmpty()) {
-                RemoteInputGateway.registerAction(threadKey, action)
                 RemoteInputGateway.registerAction(sbn.key, action)
                 return true
             }
@@ -89,7 +128,8 @@ class NotificationCollectorService : NotificationListenerService() {
         val content = if (!bigText.isNullOrEmpty()) bigText else text
         if (content.isEmpty() && title.isEmpty()) return
 
-        val threadKey = "$pkg:${sbn.id}"
+        // استخدام sbn.key الفريد لمنع اختلاط المحادثات عند اشتراكها في نفس id مع tag مختلف
+        val threadKey = sbn.key
         val replyCapable = registerReplyActionIfAny(sbn)
 
         val df = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)

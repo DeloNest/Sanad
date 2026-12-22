@@ -15,6 +15,7 @@ class BaseTool(ABC):
     risk_tier: int  # 0: قراءة, 1: داخلي قابل للعكس, 2: تواصل خارجي, 3: عالي الخطورة
     executor: str  # device | server | none
     returns_untrusted: bool = False
+    is_network_tool: bool = False
 
     def to_openai_tool(self) -> dict[str, Any]:
         """تحويل مواصفات الأداة إلى صيغة OpenAI Function Calling."""

@@ -1,22 +1,37 @@
-"""نقطة تشغيل تطبيق Sanad Host المستقل على ويندوز (خادم + واجهة ويب + أيقونة شريط المهام)."""
+"""تطبيق Sanad Windows Server (Host) — يعمل في الخلفية مع أيقونة شريط المهام وواجهة الويب."""
 
 from __future__ import annotations
 
+import logging
 import os
 import secrets
+import sqlite3
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from pathlib import Path
 
 
-def _bootstrap_env() -> Path:
+def _setup_logging(log_dir: Path) -> logging.Logger:
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = log_dir / "host.log"
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        handlers=[logging.FileHandler(log_file, encoding="utf-8")],
+    )
+    return logging.getLogger("sanad.windows")
+
+
+def bootstrap_host_env() -> tuple[Path, logging.Logger]:
     base_dir = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Sanad"
     data_dir = base_dir / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
-    env_file = base_dir / ".env"
+    log = _setup_logging(base_dir / "logs")
 
+    env_file = base_dir / ".env"
     if not env_file.exists():
         env_file.write_text(
             "\n".join(
@@ -25,9 +40,9 @@ def _bootstrap_env() -> Path:
                     f"DATABASE_URL=sqlite+aiosqlite:///{(data_dir / 'sanad.db').as_posix()}",
                     f"ENC_KEY={secrets.token_hex(32)}",
                     f"JWT_SECRET={secrets.token_hex(32)}",
+                    f"PEPPER={secrets.token_hex(32)}",
                     "EMBEDDED_WORKER=true",
                     "AUTO_INIT_DB=true",
-                    "HOST_BIND=0.0.0.0",
                     "PORT=8000",
                 ]
             )
@@ -42,45 +57,91 @@ def _bootstrap_env() -> Path:
         k, v = line.split("=", 1)
         os.environ.setdefault(k.strip(), v.strip())
 
+    # ضمان وجود PEPPER حتى للملفات القديمة
+    os.environ.setdefault("PEPPER", secrets.token_hex(32))
+
+    # تطبيق خيار مشاركة Web Client من قاعدة البيانات على عنوان الاستماع
+    db_path = data_dir / "sanad.db"
+    bind_host = "127.0.0.1"
+    if db_path.exists():
+        try:
+            conn = sqlite3.connect(str(db_path))
+            row = conn.execute(
+                "SELECT value_json FROM settings WHERE key = 'sanad_host_config'"
+            ).fetchone()
+            conn.close()
+            if row:
+                import json
+
+                cfg = json.loads(row[0])
+                if cfg.get("web_client_sharing", True):
+                    bind_host = "0.0.0.0"
+        except Exception:
+            bind_host = "127.0.0.1"
+    os.environ.setdefault("HOST_BIND", bind_host)
+
     # تحديد مسار حزمة الويب المدمجة مع التطبيق
     exe_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-    for candidate in [exe_root / "web" / "dist", Path(sys.executable).resolve().parent / "web" / "dist"]:
-        if candidate.exists():
+    exe_dir = Path(sys.executable).resolve().parent
+    for candidate in (
+        exe_root / "web" / "dist",
+        exe_dir / "web" / "dist",
+        exe_dir / "_internal" / "web" / "dist",
+    ):
+        if candidate.is_dir():
             os.environ["SANAD_WEB_DIST"] = str(candidate)
+            log.info("Resolved SANAD_WEB_DIST=%s", candidate)
             break
 
-    return base_dir
+    os.chdir(str(base_dir))
+    return base_dir, log
 
 
-def _run_server() -> None:
-    import uvicorn
+def start_embedded_server(log: logging.Logger) -> threading.Thread:
+    def _run() -> None:
+        try:
+            import uvicorn
+            from app.main import app as fastapi_app
 
-    host = os.environ.get("HOST_BIND", "0.0.0.0")
-    port = int(os.environ.get("PORT", "8000"))
-    uvicorn.run("app.main:app", host=host, port=port, log_level="warning")
+            host = os.environ.get("HOST_BIND", "127.0.0.1")
+            port = int(os.environ.get("PORT", "8000"))
+            log.info("Starting Sanad Host on %s:%d", host, port)
+            uvicorn.run(fastapi_app, host=host, port=port, log_level="warning")
+        except Exception:
+            log.error("Fatal error starting Sanad Host:\n%s", traceback.format_exc())
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    return t
 
 
-def _open_ui_once_ready() -> None:
+def wait_until_ready(port: int, timeout_s: float = 20.0) -> bool:
     import urllib.request
 
-    url = f"http://127.0.0.1:{os.environ.get('PORT', '8000')}"
-    for _ in range(40):
+    deadline = time.monotonic() + timeout_s
+    url = f"http://127.0.0.1:{port}/healthz"
+    while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(f"{url}/healthz", timeout=1) as resp:
+            with urllib.request.urlopen(url, timeout=1.0) as resp:
                 if resp.status == 200:
-                    webbrowser.open(url)
-                    return
+                    return True
         except Exception:
-            time.sleep(0.3)
+            time.sleep(0.25)
+    return False
 
 
 def main() -> None:
-    _bootstrap_env()
+    base_dir, log = bootstrap_host_env()
+    port = int(os.environ.get("PORT", "8000"))
+    server_thread = start_embedded_server(log)
 
-    server_thread = threading.Thread(target=_run_server, daemon=True)
-    server_thread.start()
+    def _open_when_ready() -> None:
+        if wait_until_ready(port):
+            webbrowser.open(f"http://127.0.0.1:{port}")
+        else:
+            log.error("Server did not become ready within timeout")
 
-    threading.Thread(target=_open_ui_once_ready, daemon=True).start()
+    threading.Thread(target=_open_when_ready, daemon=True).start()
 
     try:
         import pystray
@@ -91,18 +152,19 @@ def main() -> None:
         draw.rounded_rectangle((8, 8, 56, 56), radius=14, fill=(244, 244, 246))
         draw.rounded_rectangle((22, 22, 42, 42), radius=6, fill=(13, 13, 15))
 
-        port = os.environ.get("PORT", "8000")
         menu = pystray.Menu(
             pystray.MenuItem("فتح لوحة التحكم", lambda *_: webbrowser.open(f"http://127.0.0.1:{port}")),
+            pystray.MenuItem("فتح مجلد السجلات", lambda *_: os.startfile(str(base_dir / "logs"))),
             pystray.MenuItem(
                 "التحقق من التحديثات",
                 lambda *_: webbrowser.open("https://github.com/DeloNest/Sanad/releases/latest"),
             ),
-            pystray.MenuItem("إغلاق Sanad Host", lambda icon, *_: icon.stop()),
+            pystray.MenuItem("إغلاق Sanad Server", lambda icon, *_: icon.stop()),
         )
-        icon = pystray.Icon("SanadHost", img, "Sanad Host", menu)
+        icon = pystray.Icon("SanadServer", img, "Sanad Server", menu)
         icon.run()
     except Exception:
+        log.error("Tray icon error:\n%s", traceback.format_exc())
         while server_thread.is_alive():
             time.sleep(1.0)
 

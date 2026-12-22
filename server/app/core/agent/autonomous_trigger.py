@@ -63,6 +63,7 @@ async def evaluate_and_trigger_reply_suggestion(
                 user_message="اقتراح رد مناسب",
                 session=s,
                 trigger_event_id=event.id,
+                sensitivity_max=event.sensitivity or "normal",
             )
             await s.commit()
             return True

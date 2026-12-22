@@ -1,4 +1,4 @@
-name: Release All Platforms (Obtainium APK, Windows EXE, Linux Web Server, Docker)
+name: Release All Platforms (Obtainium APK, Windows Server & Desktop, Linux Web, Docker)
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Tag name for release (e.g. v2.0.2)'
+        description: 'Tag name for release (e.g. v2.1.0)'
         required: true
-        default: 'v2.0.2'
+        default: 'v2.1.0'
 
 permissions:
   contents: write
@@ -44,13 +44,36 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
-      - name: Build Android Client APK
+      - name: Build Signed Release Android APK (Single Obtainium APK)
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-daemon
+          ./gradlew :app:assembleRelease --no-daemon
+          APK_IN="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > release.jks
+            PASS="$ANDROID_KEYSTORE_PASS"
+            ALIAS="${ANDROID_KEY_ALIAS:-sanad}"
+            KPASS="${ANDROID_KEY_PASS:-$PASS}"
+          else
+            # Fallback signing key when repository secret is not configured yet
+            keytool -genkeypair -v -keystore release.jks -storepass sanadrelease -keypass sanadrelease -alias sanad -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Sanad, O=DeloNest, C=SA"
+            PASS="sanadrelease"
+            ALIAS="sanad"
+            KPASS="sanadrelease"
+          fi
+          ZIPALIGN=$(find "$ANDROID_HOME/build-tools" -name zipalign | sort -V | tail -n 1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$ZIPALIGN" -v -p 4 "$APK_IN" app-aligned.apk
+          "$APKSIGNER" sign --ks release.jks --ks-pass "pass:$PASS" --ks-key-alias "$ALIAS" --key-pass "pass:$KPASS" --out app-signed.apk app-aligned.apk
+          "$APKSIGNER" verify app-signed.apk
 
-      - name: Package Android APK & Linux Web Server (.deb)
+      - name: Package Single APK, Linux .deb, and Docker Deployment Bundle
         id: prep
         run: |
           TAG="${{ github.ref_name }}"
@@ -63,24 +86,29 @@ jobs:
 
           mkdir -p release-artifacts
 
-          # 1. Android Client APK (Obtainium)
-          cp android/app/build/outputs/apk/debug/app-debug.apk release-artifacts/Sanad.apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk release-artifacts/Sanad-${TAG}.apk
+          # 1. Single Signed Android Release APK (Obtainium)
+          cp android/app-signed.apk release-artifacts/Sanad.apk
 
-          # 2. Linux Host (Web Server only: .deb + tarball)
+          # 2. Linux Host (Web Server only: .deb)
           chmod +x installers/linux/build_deb.sh installers/linux/install.sh installers/linux/update.sh
-          sed -i "s/VERSION=\"2.0.0\"/VERSION=\"${VER}\"/" installers/linux/build_deb.sh
+          sed -i "s/VERSION=\"2.1.0\"/VERSION=\"${VER}\"/" installers/linux/build_deb.sh
           bash installers/linux/build_deb.sh
           cp "sanad_${VER}_all.deb" "release-artifacts/sanad_${VER}_all.deb"
-          tar -czf "release-artifacts/Sanad-linux-server-${TAG}.tar.gz" server web/dist installers/linux scripts/safe_update.py scripts/backup.sh scripts/restore.sh
 
-      - name: Upload Unix & Android Artifacts
+          # 3. Docker Deployment Bundle (compose + .env.example + update script)
+          mkdir -p /tmp/sanad-docker
+          cp deploy/docker-compose.yml /tmp/sanad-docker/
+          cp deploy/.env.example /tmp/sanad-docker/ 2>/dev/null || printf "ENC_KEY=\nJWT_SECRET=\nPEPPER=\nSANAD_PORT=8000\n" > /tmp/sanad-docker/.env.example
+          cp deploy/update_docker.sh /tmp/sanad-docker/
+          (cd /tmp/sanad-docker && zip -r "$GITHUB_WORKSPACE/release-artifacts/Sanad-docker-${TAG}.zip" .)
+
+      - name: Upload Unix, Docker & Android Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: unix-android-artifacts
           path: release-artifacts/*
 
-  build-windows-installer:
+  build-windows-installers:
     runs-on: windows-latest
     needs: build-unix-and-android
     steps:
@@ -105,44 +133,54 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build Standalone SanadHost.exe (PyInstaller)
+      - name: Build Windows Server EXE & Windows Desktop App EXE (PyInstaller)
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ./server pyinstaller pystray pillow
+          python -m pip install -e ./server pyinstaller pystray pillow pywebview
           mkdir -Force release-artifacts
-          pyinstaller `
-            --noconfirm `
-            --noconsole `
-            --onedir `
-            --name SanadHost `
-            --distpath installers/windows/dist `
-            --workpath installers/windows/build `
-            --paths server `
-            --add-data "web/dist;web/dist" `
-            --collect-submodules app `
-            --collect-all uvicorn `
-            --collect-all fastapi `
-            --collect-all sqlalchemy `
-            --collect-all aiosqlite `
-            --collect-all webauthn `
-            installers/windows/sanad_host_launcher.py
 
-      - name: Build Native Windows Installer (.exe via Inno Setup)
+          $commonArgs = @(
+            "--noconfirm", "--noconsole", "--onedir",
+            "--distpath", "installers/windows/dist",
+            "--workpath", "installers/windows/build",
+            "--paths", "server",
+            "--paths", "installers/windows",
+            "--add-data", "web/dist;web/dist",
+            "--collect-submodules", "app",
+            "--collect-all", "uvicorn",
+            "--collect-all", "fastapi",
+            "--collect-all", "sqlalchemy",
+            "--collect-all", "aiosqlite",
+            "--collect-all", "greenlet",
+            "--collect-all", "webauthn",
+            "--collect-all", "apscheduler",
+            "--collect-all", "httpx",
+            "--collect-all", "pydantic"
+          )
+
+          # 1. Windows Server Edition (Background Tray + Web UI)
+          pyinstaller @commonArgs --name SanadServer installers/windows/sanad_host_launcher.py
+
+          # 2. Windows Desktop Application Edition (Native Edge WebView2 Window)
+          pyinstaller @commonArgs --collect-all webview --name SanadDesktop installers/windows/sanad_desktop_launcher.py
+
+      - name: Build Native Windows Installers (Inno Setup)
         shell: pwsh
         run: |
           $ver = "${{ needs.build-unix-and-android.outputs.ver }}"
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "installers\windows\SanadSetup.iss"
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "installers\windows\SanadServerSetup.iss"
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "installers\windows\SanadDesktopSetup.iss"
 
-      - name: Upload Windows Installer
+      - name: Upload Both Windows Installers
         uses: actions/upload-artifact@v4
         with:
-          name: windows-installer
-          path: release-artifacts/SanadSetup-*.exe
+          name: windows-installers
+          path: release-artifacts/Sanad*Setup-*.exe
 
   publish-release:
     runs-on: ubuntu-latest
-    needs: [build-unix-and-android, build-windows-installer]
+    needs: [build-unix-and-android, build-windows-installers]
     steps:
       - name: Download All Artifacts
         uses: actions/download-artifact@v4
@@ -159,13 +197,14 @@ jobs:
             ## Sanad ${{ needs.build-unix-and-android.outputs.tag }}
 
             ### Host
-            - **Windows:** `SanadSetup-${{ needs.build-unix-and-android.outputs.tag }}.exe` — Native installer with built-in setup wizard and system tray.
-            - **Linux Server (Web):** `sanad_${{ needs.build-unix-and-android.outputs.ver }}_all.deb` or `Sanad-linux-server-${{ needs.build-unix-and-android.outputs.tag }}.tar.gz`
-            - **Docker (`amd64` / `arm64`):** `ghcr.io/${{ github.repository_owner }}/sanad-core:latest`
+            - **Windows Desktop App (Native Window):** `SanadDesktopSetup-${{ needs.build-unix-and-android.outputs.tag }}.exe`
+            - **Windows Server (Background Tray + Web UI):** `SanadServerSetup-${{ needs.build-unix-and-android.outputs.tag }}.exe`
+            - **Linux Server (Web):** `sanad_${{ needs.build-unix-and-android.outputs.ver }}_all.deb`
+            - **Docker (`amd64` / `arm64`):** `Sanad-docker-${{ needs.build-unix-and-android.outputs.tag }}.zip` + image `ghcr.io/${{ github.repository_owner }}/sanad-core:latest`
 
             ### Client
-            - **Android (Obtainium):** `Sanad.apk` — Add `https://github.com/${{ github.repository }}` in Obtainium for automatic updates.
-            - **Web Client:** Accessible directly through the browser when Web Client sharing is enabled in Host settings.
+            - **Android (Obtainium — Signed Release APK):** `Sanad.apk`
+            - **Web Client:** Accessible through any browser when Web Client sharing is enabled in Host settings.
           draft: false
           prerelease: false
           files: final-artifacts/*

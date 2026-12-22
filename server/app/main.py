@@ -133,7 +133,7 @@ def create_app() -> FastAPI:
     """مصنع تطبيق FastAPI لنواة سند الموحدة."""
     app = FastAPI(
         title="Sanad AI Assistant Core API",
-        version="2.0.0-alpha.1",
+        version="2.1.0",
         description="النواة الموحدة للمساعد الشخصي الذكي ذاتي الاستضافة (سند)",
         lifespan=lifespan,
     )

@@ -1,6 +1,8 @@
 """نقاط نهاية الأمان: Passkeys (WebAuthn)، زر الإيقاف الطارئ (R-17)، وإلغاء الأجهزة."""
 
 import contextlib
+import json
+import os
 from datetime import UTC, datetime
 from typing import Any
 
@@ -21,18 +23,29 @@ from app.core.crypto import mint_jwt_access_token, verify_jwt_access_token
 from app.core.safety.kill_switch import is_kill_switch_active, set_kill_switch
 from app.core.ws.connection_manager import connection_manager
 from app.db.base import get_db_session
-from app.db.models import Device
+from app.db.models import Device, Setting
 
 router = APIRouter(tags=["security"])
 
 SESSION_COOKIE_NAME = "sanad_session"
+ADMIN_ACCOUNT_KEY = "sanad_admin_account"
+
+
+async def _has_admin_account(session: AsyncSession) -> bool:
+    res = await session.execute(select(Setting).where(Setting.key == ADMIN_ACCOUNT_KEY))
+    row = res.scalar_one_or_none()
+    if not row:
+        return False
+    data = json.loads(row.value_json)
+    return bool(data.get("username") and data.get("password_hash"))
 
 
 async def require_web_auth(
     authorization: str | None = Header(default=None),
     sanad_session: str | None = Cookie(default=None),
+    session: AsyncSession = Depends(get_db_session),
 ) -> str:
-    """التحقق الإلزامي من هوية المستخدم عبر Passkey Session Cookie أو Bearer JWT."""
+    """التحقق الإلزامي من هوية المالك عبر الجلسة أو Bearer JWT مع رفض أي جهاز ملغى."""
     token = ""
     if authorization and authorization.startswith("Bearer "):
         token = authorization[7:].strip()
@@ -42,21 +55,44 @@ async def require_web_auth(
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="المصادقة مطلوبة (Passkey أو Bearer Token)",
+            detail="المصادقة مطلوبة (تسجيل الدخول أو Passkey أو Bearer Token)",
         )
     try:
         claims = verify_jwt_access_token(token)
-        return str(claims.get("device_id") or claims.get("sub") or "web_owner")
+        actor = str(claims.get("device_id") or claims.get("sub") or "")
+        if not actor:
+            raise ValueError("missing actor")
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="جلسة غير صالحة أو منتهية الصلاحية",
         ) from e
 
+    # إذا كان الرمز تابعاً لجهاز مقترن وليس web_owner، نتحقق أنه غير ملغى في قاعدة البيانات
+    if actor != "web_owner":
+        res = await session.execute(select(Device).where(Device.id == actor))
+        dev = res.scalar_one_or_none()
+        if not dev or dev.revoked_at is not None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="تم إلغاء صلاحية هذا الجهاز",
+            )
+    return actor
+
 
 def _resolve_rp_and_origin(request: Request) -> tuple[str, str]:
-    origin = request.headers.get("origin") or f"{request.url.scheme}://{request.url.netloc}"
-    rp_id = request.url.hostname or "localhost"
+    configured_rp = os.environ.get("WEBAUTHN_RP_ID", "").strip()
+    configured_origin = os.environ.get("WEBAUTHN_ORIGIN", "").strip().rstrip("/")
+    req_origin = (
+        request.headers.get("origin") or f"{request.url.scheme}://{request.url.netloc}"
+    ).rstrip("/")
+    if configured_origin and req_origin != configured_origin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Origin غير مطابق لإعداد WEBAUTHN_ORIGIN المعتمد",
+        )
+    origin = configured_origin or req_origin
+    rp_id = configured_rp or (request.url.hostname or "localhost")
     return rp_id, origin
 
 
@@ -106,9 +142,11 @@ async def passkey_register_options(
     sanad_session: str | None = Cookie(default=None),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    """بدء تسجيل Passkey جديد (مفتوح لأول مفتاح فقط، ثم يتطلب مصادقة لإضافة مفاتيح أخرى)."""
-    if await has_registered_passkeys(session):
-        await require_web_auth(authorization=authorization, sanad_session=sanad_session)
+    """بدء تسجيل Passkey جديد (مفتوح فقط قبل إنشاء حساب المدير أو أول Passkey)."""
+    if await _has_admin_account(session) or await has_registered_passkeys(session):
+        await require_web_auth(
+            authorization=authorization, sanad_session=sanad_session, session=session
+        )
     rp_id, _ = _resolve_rp_and_origin(request)
     return await begin_registration(session=session, rp_id=rp_id)
 
@@ -123,8 +161,10 @@ async def passkey_register_verify(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     """إتمام تسجيل Passkey وإصدار جلسة مصادقة آمنة."""
-    if await has_registered_passkeys(session):
-        await require_web_auth(authorization=authorization, sanad_session=sanad_session)
+    if await _has_admin_account(session) or await has_registered_passkeys(session):
+        await require_web_auth(
+            authorization=authorization, sanad_session=sanad_session, session=session
+        )
     rp_id, origin = _resolve_rp_and_origin(request)
     try:
         cred = await complete_registration(

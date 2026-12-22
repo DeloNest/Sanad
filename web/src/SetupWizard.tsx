@@ -3,11 +3,11 @@ import { apiFetch, registerPasskey } from './api';
 import { QrBox } from './QrBox';
 
 const PROVIDERS = [
-  { id: 'deepseek', name: 'DeepSeek', provider: 'openai_compat', base_url: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-  { id: 'anthropic', name: 'Claude', provider: 'anthropic', base_url: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-20250514' },
-  { id: 'openai', name: 'OpenAI', provider: 'openai_compat', base_url: 'https://api.openai.com/v1', model: 'gpt-4o' },
+  { id: 'deepseek', name: 'DeepSeek', provider: 'openai_compat', base_url: 'https://api.deepseek.com/v1', model: 'deepseek-v3' },
+  { id: 'anthropic', name: 'Claude', provider: 'anthropic', base_url: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-5' },
+  { id: 'openai', name: 'OpenAI', provider: 'openai_compat', base_url: 'https://api.openai.com/v1', model: 'gpt-4.1' },
   { id: 'gemini', name: 'Gemini', provider: 'gemini', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai/', model: 'gemini-2.5-flash' },
-  { id: 'openrouter', name: 'OpenRouter', provider: 'openai_compat', base_url: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-r1' },
+  { id: 'openrouter', name: 'OpenRouter', provider: 'openai_compat', base_url: 'https://openrouter.ai/api/v1', model: 'openrouter/auto' },
   { id: 'ollama', name: 'Ollama (محلي)', provider: 'ollama', base_url: 'http://localhost:11434/v1', model: 'qwen2.5:7b' },
 ];
 
@@ -41,8 +41,9 @@ export function SetupWizard({
   // Step 2: Model
   const [providerId, setProviderId] = useState('deepseek');
   const [baseUrl, setBaseUrl] = useState('https://api.deepseek.com/v1');
-  const [modelName, setModelName] = useState('deepseek-chat');
+  const [modelName, setModelName] = useState('deepseek-v3');
   const [apiKey, setApiKey] = useState('');
+  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
   const [testNote, setTestNote] = useState('');
 
   // Step 3: Language & Web Client Sharing
@@ -69,8 +70,8 @@ export function SetupWizard({
       setErr('اسم المستخدم يجب أن يكون 3 أحرف على الأقل');
       return;
     }
-    if (password.length < 6) {
-      setErr('كلمة المرور يجب أن تكون 6 أحرف على الأقل');
+    if (password.length < 8) {
+      setErr('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
       return;
     }
     if (password !== confirmPassword) {
@@ -101,6 +102,25 @@ export function SetupWizard({
       setErr(e.message || 'تعذر إنشاء Passkey');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function fetchLiveModels() {
+    setTestNote('جاري جلب النماذج المتاحة من المزود...');
+    try {
+      const r = await apiFetch<{ ok: boolean; models: string[]; error?: string }>('/v1/web/models/fetch', {
+        method: 'POST',
+        body: JSON.stringify({ base_url: baseUrl.trim(), api_key: apiKey.trim() || undefined }),
+      });
+      if (r.ok && r.models.length > 0) {
+        setFetchedModels(r.models);
+        setModelName(r.models[0]);
+        setTestNote(`تم جلب ${r.models.length} نموذج متاح من المزود`);
+      } else {
+        setTestNote(r.error ? `تعذر جلب النماذج: ${r.error}` : 'لم يُرجع المزود قائمة نماذج');
+      }
+    } catch (e: any) {
+      setTestNote(e.message || 'فشل جلب النماذج');
     }
   }
 
@@ -303,11 +323,19 @@ export function SetupWizard({
               <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="Base URL" dir="ltr" className="px-3.5 py-2.5 text-sm s-input font-mono" />
               <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API Key" dir="ltr" className="sm:col-span-2 px-3.5 py-2.5 text-sm s-input font-mono" />
             </div>
+            {fetchedModels.length > 0 && (
+              <select value={modelName} onChange={(e) => setModelName(e.target.value)} dir="ltr" className="w-full px-3.5 py-2 text-xs s-input font-mono">
+                {fetchedModels.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            )}
             {testNote && <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>{testNote}</div>}
             <div className="flex items-center justify-between gap-2 pt-2">
               <div className="flex items-center gap-2">
-                <button disabled={busy} onClick={testModelConnection} className="px-4 py-2 text-xs s-btn-ghost">فحص الاتصال</button>
-                <button disabled={busy} onClick={() => setStep(3)} className="px-4 py-2 text-xs" style={{ color: 'var(--s-muted)' }}>تخطي</button>
+                <button disabled={busy} onClick={fetchLiveModels} className="px-3.5 py-2 text-xs s-btn-ghost">جلب النماذج</button>
+                <button disabled={busy} onClick={testModelConnection} className="px-3.5 py-2 text-xs s-btn-ghost">فحص الاتصال</button>
+                <button disabled={busy} onClick={() => setStep(3)} className="px-3 py-2 text-xs" style={{ color: 'var(--s-muted)' }}>تخطي</button>
               </div>
               <button disabled={busy} onClick={saveModelAndNext} className="px-6 py-2.5 text-sm s-btn-primary">
                 {busy ? 'جاري الحفظ...' : 'حفظ والمتابعة'}

@@ -15,7 +15,8 @@ Sanad is divided into two distinct components:
 ### 1. Host
 The core engine that runs on your own machine or server, manages model connections, encrypted secrets, tasks, memory, integrations, and approval policies, and provides a guided **Setup Wizard** on first launch.
 
-- **Windows:** Native desktop application installed via `SanadSetup.exe` with system tray integration and automatic browser setup wizard (no Docker or manual scripts required).
+- **Windows Desktop App:** Native desktop application (`SanadDesktopSetup.exe`) with its own window (Edge WebView2) and built-in Host core.
+- **Windows Server:** Background Host service (`SanadServerSetup.exe`) with system tray controls and browser-based dashboard / Setup Wizard.
 - **Linux Server:** Headless web service installed via `.deb` (`systemd`) or Docker (`amd64` / `arm64`).
 - **Web Client Sharing:** From the Host settings, you can enable sharing the Web Client interface over your local network or a custom domain / tunnel so it can be accessed from any browser.
 

@@ -16,7 +16,7 @@ from app.core.hitl.preview import build_preview
 from app.core.safety.dlp import dlp_scan
 from app.core.safety.kill_switch import is_kill_switch_active
 from app.core.ws.connection_manager import connection_manager
-from app.db.models import Action, Job
+from app.db.models import Action, Device, Job
 from app.tools.base import BaseTool
 
 TEXT_ARG_KEYS = ("draft_text", "body", "message", "text", "action_detail", "content")
@@ -72,13 +72,18 @@ class HITLEngine:
         now_iso = now.isoformat()
         effective_tier = max(tool.risk_tier, risk_tier_override or 0)
 
-        # 1. حساب التجزئة الصارمة للوسائط R-05
-        args_hash = compute_args_hash(args_dict)
-
-        # 2. فحص تسريب البيانات DLP على جميع حقول النص (draft_text, body, message, text, ...)
+        # 1. فحص تسريب البيانات DLP على النص الفعلي وتطبيق الحجب على الوسائط قبل حساب التجزئة R-05
         raw_text = _extract_primary_text(args_dict)
         _, clean_text, dlp_warnings = dlp_scan(raw_text)
+        sanitized_args = (
+            _apply_edited_text(args_dict, clean_text)
+            if raw_text and clean_text != raw_text
+            else dict(args_dict)
+        )
         all_warnings = (extra_warnings or []) + dlp_warnings
+
+        # 2. حساب التجزئة الصارمة للوسائط المحجوبة R-05 (ما يراه المستخدم هو بالضبط ما سيُنفذ)
+        args_hash = compute_args_hash(sanitized_args)
 
         # 3. بناء المعاينة البرمجية R-04
         preview_data = build_preview(
@@ -102,7 +107,7 @@ class HITLEngine:
             kind=tool.name,
             executor=tool.executor,
             risk_tier=effective_tier,
-            args_json=canonical_json(args_dict),
+            args_json=canonical_json(sanitized_args),
             args_hash=args_hash,
             preview_json=json.dumps(preview_data, ensure_ascii=False),
             origin_event_ids_json=json.dumps(origin_event_ids or []),
@@ -264,6 +269,11 @@ class HITLEngine:
             )
             session.add(new_action)
             await session.flush()
+            # الحفاظ على ربط المهمة المجدولة بعد تعديل النص قبل الموافقة
+            if action.kind == "schedule_message":
+                await session.execute(
+                    update(Job).where(Job.action_id == action.id).values(action_id=new_action.id)
+                )
             target_action = new_action
         else:
             target_action = action
@@ -292,6 +302,23 @@ class HITLEngine:
             return
 
         if action.executor == "device":
+            # إذا تمت الموافقة من الويب (web_owner)، نوجّه أمر التنفيذ للهاتف النشط المرتبط
+            target_device_id = device_id
+            if target_device_id == "web_owner":
+                connected = [d for d in connection_manager.active_connections if d != "web_owner"]
+                if connected:
+                    target_device_id = connected[0]
+                else:
+                    dev_res = await session.execute(
+                        select(Device.id)
+                        .where(Device.revoked_at.is_(None))
+                        .order_by(Device.last_seen_at.desc())
+                        .limit(1)
+                    )
+                    fallback_dev = dev_res.scalar_one_or_none()
+                    if fallback_dev:
+                        target_device_id = fallback_dev
+
             action.status = "EXECUTING"
             exec_payload = {
                 "action_id": action.id,
@@ -301,7 +328,7 @@ class HITLEngine:
             }
             await connection_manager.enqueue_and_send(
                 session=session,
-                device_id=device_id,
+                device_id=target_device_id,
                 msg_type="exec_command",
                 payload=exec_payload,
             )
@@ -310,6 +337,30 @@ class HITLEngine:
                 actor="server",
                 event="exec_command_dispatched_to_device",
                 ref_id=action.id,
+                details={"target_device_id": target_device_id},
+            )
+            return
+
+        # تنفيذ رد Telegram Connected Business Bot الفعلي بعد الموافقة البشرية
+        if action.executor == "telegram_business" or action.kind == "telegram_reply":
+            from app.core.channels.telegram_business import send_telegram_business_reply
+
+            tg_res = await send_telegram_business_reply(
+                session=session,
+                business_connection_id=str(args_data.get("business_connection_id", "")),
+                chat_id=str(args_data.get("chat_id", "")),
+                text=str(args_data.get("text") or args_data.get("draft_text") or ""),
+                last_incoming_iso=str(args_data.get("last_incoming_iso", now_iso)),
+            )
+            action.status = "EXECUTED" if tg_res.get("ok") else "FAILED"
+            action.executed_at = now_iso
+            action.result_json = json.dumps(tg_res, ensure_ascii=False)
+            await append_audit_log(
+                session=session,
+                actor="server",
+                event="telegram_reply_dispatched",
+                ref_id=action.id,
+                details={"ok": bool(tg_res.get("ok"))},
             )
             return
 

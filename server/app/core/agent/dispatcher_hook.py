@@ -164,7 +164,7 @@ async def _handle_device_exec_result(device_id: str, payload: dict[str, Any]) ->
             logger.warning("exec_result_unknown_action", action_id=action_id)
             return
 
-        if status in ("SENT_VERIFIED", "SENT_UNVERIFIED"):
+        if str(status).upper() in ("SENT_VERIFIED", "SENT_UNVERIFIED", "SUCCESS"):
             action.status = "EXECUTED"
         else:
             action.status = "FAILED"

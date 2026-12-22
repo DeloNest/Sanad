@@ -99,11 +99,15 @@ sealed interface ServerWsEvent {
 
 class SanadWebSocketClient(
     val serverUrl: String,
-    val token: String,
+    initialToken: String,
+    private val onTokenRefresh: (() -> String?)? = null,
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .pingInterval(25, TimeUnit.SECONDS)
         .build()
 ) {
+    @Volatile
+    var token: String = initialToken
+        private set
     companion object {
         private const val TAG = "SanadWebSocket"
     }
@@ -158,23 +162,49 @@ class SanadWebSocketClient(
                 Log.w(TAG, "WebSocket closing code=$code reason=$reason")
                 _connectionStatus.value = ConnectionStatus.DISCONNECTED
                 stopPingTimer()
-                scheduleReconnect()
+                if (code == 1008) {
+                    refreshAndReconnect()
+                } else {
+                    scheduleReconnect()
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                Log.i(TAG, "WebSocket closed")
+                Log.i(TAG, "WebSocket closed code=$code")
                 _connectionStatus.value = ConnectionStatus.DISCONNECTED
                 stopPingTimer()
-                scheduleReconnect()
+                if (code == 1008) {
+                    refreshAndReconnect()
+                } else {
+                    scheduleReconnect()
+                }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.e(TAG, "WebSocket connection failed: ${t.message}", t)
                 _connectionStatus.value = ConnectionStatus.DISCONNECTED
                 stopPingTimer()
-                scheduleReconnect()
+                if (response?.code == 401 || response?.code == 403) {
+                    refreshAndReconnect()
+                } else {
+                    scheduleReconnect()
+                }
             }
         })
+    }
+
+    private fun refreshAndReconnect() {
+        if (manualDisconnect) return
+        coroutineScope.launch {
+            val fresh = onTokenRefresh?.invoke()
+            if (!fresh.isNullOrBlank()) {
+                token = fresh
+                reconnectAttempt = 0
+                connect()
+            } else {
+                scheduleReconnect()
+            }
+        }
     }
 
     private fun scheduleReconnect() {

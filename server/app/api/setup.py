@@ -5,6 +5,8 @@ import hmac
 import json
 import secrets
 import socket
+import time
+from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -25,7 +27,10 @@ router = APIRouter(tags=["setup"])
 
 ADMIN_ACCOUNT_KEY = "sanad_admin_account"
 HOST_CONFIG_KEY = "sanad_host_config"
-PBKDF2_ITERATIONS = 260_000
+PBKDF2_ITERATIONS = 600_000
+_LOGIN_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
+_LOGIN_MAX_ATTEMPTS = 5
+_LOGIN_WINDOW_S = 60.0
 
 
 def _hash_password(password: str) -> str:
@@ -85,7 +90,7 @@ async def _set_setting_dict(session: AsyncSession, key: str, data: dict[str, Any
 
 class AdminSetupRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=64)
-    password: str = Field(..., min_length=6, max_length=128)
+    password: str = Field(..., min_length=8, max_length=128)
 
 
 class PasswordLoginRequest(BaseModel):
@@ -200,7 +205,17 @@ async def login_with_password(
     response: Response,
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    """تسجيل الدخول باسم المستخدم وكلمة المرور للمدير."""
+    """تسجيل الدخول باسم المستخدم وكلمة المرور للمدير مع حماية ضد التخمين (Rate Limiting)."""
+    client_ip = request.client.host if request.client else "unknown"
+    now_mono = time.monotonic()
+    recent = [t for t in _LOGIN_ATTEMPTS[client_ip] if now_mono - t < _LOGIN_WINDOW_S]
+    _LOGIN_ATTEMPTS[client_ip] = recent
+    if len(recent) >= _LOGIN_MAX_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="تم تجاوز الحد الأقصى لمحاولات الدخول، يرجى الانتظار دقيقة",
+        )
+
     admin = await _get_setting_dict(session, ADMIN_ACCOUNT_KEY)
     stored_user = str(admin.get("username") or "")
     stored_hash = str(admin.get("password_hash") or "")
@@ -214,10 +229,12 @@ async def login_with_password(
     if req.username.strip().lower() != stored_user or not _verify_password(
         req.password, stored_hash
     ):
+        _LOGIN_ATTEMPTS[client_ip].append(now_mono)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="اسم المستخدم أو كلمة المرور غير صحيحة",
         )
+    _LOGIN_ATTEMPTS.pop(client_ip, None)
 
     access_token, expires_in = mint_jwt_access_token(
         device_id="web_owner",
