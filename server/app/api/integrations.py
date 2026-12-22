@@ -172,7 +172,12 @@ INTEGRATION_CATALOG: list[dict[str, Any]] = [
         "subtitle": "متابعة المستودعات والـ Issues والـ Pull Requests",
         "category": "developer",
         "fields": [
-            {"key": "username", "label": "اسم المستخدم", "secret": False, "placeholder": "DeloNest"},
+            {
+                "key": "username",
+                "label": "اسم المستخدم",
+                "secret": False,
+                "placeholder": "DeloNest",
+            },
             {
                 "key": "pat",
                 "label": "Personal Access Token",
