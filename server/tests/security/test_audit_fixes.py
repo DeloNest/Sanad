@@ -100,7 +100,8 @@ async def test_passkey_registration_blocked_after_admin_created_and_webhook_secr
         )
         assert r_adm.status_code in (201, 409)
 
-        # 2. محاولة تسجيل Passkey بدون مصادقة بعد وجود حساب مدير يجب أن تُرفض بـ 401
+        # 2. محاولة تسجيل Passkey بدون مصادقة (عميل غير مسجل) بعد وجود حساب مدير يجب أن تُرفض بـ 401
+        client.cookies.clear()
         r_pk = await client.post("/v1/auth/passkey/register/options")
         assert r_pk.status_code == 401
 
