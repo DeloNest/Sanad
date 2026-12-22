@@ -118,10 +118,43 @@ async def test_workspace_memory_skills_channels_browser_and_pwa() -> None:
         assert r_usage.status_code == 200
         assert "today" in r_usage.json()
 
+        # 7. الإضافات والتطبيقات (Google / Microsoft / Telegram / LinkedIn / MCP) مع تشفير الأسرار
+        r_ints = await client.get("/v1/integrations", headers=headers)
+        assert r_ints.status_code == 200
+        ids = {item["id"] for item in r_ints.json()}
+        assert {"google_workspace", "microsoft_365", "whatsapp", "telegram", "linkedin"}.issubset(ids)
+
+        r_cfg = await client.post(
+            "/v1/integrations/google_workspace/configure",
+            headers=headers,
+            json={
+                "enabled": True,
+                "values": {
+                    "account_email": "owner@example.com",
+                    "client_id": "cid-123",
+                    "client_secret": "super-secret-value-xyz",
+                },
+            },
+        )
+        assert r_cfg.status_code == 200
+        assert r_cfg.json()["connected"] is True
+
+        # التأكد من عدم تسريب السر في قائمة الإضافات
+        r_ints_after = await client.get("/v1/integrations", headers=headers)
+        assert "super-secret-value-xyz" not in r_ints_after.text
+        gw = next(i for i in r_ints_after.json() if i["id"] == "google_workspace")
+        assert gw["connected"] is True
+        assert gw["account_hint"] == "owner@example.com"
+
+        r_disc = await client.delete("/v1/integrations/google_workspace", headers=headers)
+        assert r_disc.status_code == 200
+        assert r_disc.json()["connected"] is False
+
 
 def test_safe_updater_backup_and_rollback() -> None:
     """التحقق من النسخ الاحتياطي التلقائي والاسترجاع (Rollback) عند فشل التحديث."""
     import importlib.util
+    import sys
 
     spec = importlib.util.spec_from_file_location(
         "safe_update", Path(__file__).resolve().parents[3] / "scripts" / "safe_update.py"
@@ -139,7 +172,7 @@ def test_safe_updater_backup_and_rollback() -> None:
     conn.close()
 
     # محاكاة فشل الترحيل -> يجب أن يعيد False ويحفظ البيانات الأصلية
-    ok = mod.run_safe_update(db, tmp / "backups", ["python", "-c", "import sys; sys.exit(1)"])
+    ok = mod.run_safe_update(db, tmp / "backups", [sys.executable, "-c", "import sys; sys.exit(1)"])
     assert ok is False
 
     conn2 = sqlite3.connect(str(db))

@@ -73,9 +73,9 @@ private val DarkColorScheme = darkColorScheme(
 
 @Composable
 fun SanadTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    // تفعيل التلوين الديناميكي إذا كان مدعوماً من النظام (Android 12+) مع إمكانية التثبيت على لوحة سند الموحدة
-    dynamicColor: Boolean = true,
+    darkTheme: Boolean = true,
+    // استخدام لوحة ألوان Obsidian الموحدة افتراضياً بدون تلوين ديناميكي يغيّر الهوية
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {

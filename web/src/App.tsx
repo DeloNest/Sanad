@@ -5,6 +5,9 @@ type SectionId =
   | 'home'
   | 'chat'
   | 'approvals'
+  | 'tasks'
+  | 'files'
+  | 'browser'
   | 'models'
   | 'integrations'
   | 'permissions'
@@ -16,6 +19,8 @@ interface ChatMsg {
   role: 'user' | 'assistant' | 'system';
   content: string;
   created_at: string;
+  error?: boolean;
+  retryText?: string;
 }
 
 interface ApprovalItem {
@@ -30,6 +35,52 @@ interface ApprovalItem {
     draft_text?: string;
     recipient?: { name?: string } | null;
   };
+}
+
+interface AgentTaskItem {
+  id: string;
+  kind: string;
+  status: string;
+  attempt_count: number;
+  error: string | null;
+  created_at: string;
+}
+
+interface ScheduledJobItem {
+  id: string;
+  kind: string;
+  run_at: string;
+  status: string;
+  payload: { title?: string; summary_ar?: string; recurrence?: string };
+}
+
+interface SkillItem {
+  id: string;
+  name: string;
+  description: string;
+  status: string;
+  source: string;
+}
+
+interface FileItem {
+  id: string;
+  filename: string;
+  mime: string;
+  size_bytes: number;
+  created_at: string;
+  download_url: string;
+}
+
+interface UsageSummary {
+  today: { tokens_in: number; tokens_out: number; cost_usd: number; calls: number };
+}
+
+interface BrowserStatus {
+  running: boolean;
+  human_control: boolean;
+  recording: boolean;
+  recorded_steps_count: number;
+  allowlist: string[];
 }
 
 interface MemoryItem {
@@ -66,6 +117,14 @@ interface IntegrationItem {
   fields: Array<{ key: string; label: string; secret: boolean; placeholder: string }>;
 }
 
+interface UpdateCheck {
+  current_version: string;
+  latest_version?: string;
+  update_available: boolean;
+  release_url?: string;
+  error?: string;
+}
+
 const PROVIDER_CATALOG = [
   { id: 'deepseek', name: 'DeepSeek', provider: 'openai_compat', base_url: 'https://api.deepseek.com/v1', models: ['deepseek-chat', 'deepseek-reasoner'] },
   { id: 'anthropic', name: 'Claude (Anthropic)', provider: 'anthropic', base_url: 'https://api.anthropic.com/v1', models: ['claude-sonnet-4-20250514', 'claude-3-5-haiku-latest'] },
@@ -87,6 +146,12 @@ function Icon({ name, size = 17 }: { name: string; size?: number }) {
       return <svg {...p}><path d="M21 12a8.5 8.5 0 0 1-8.5 8.5c-1.4 0-2.7-.3-3.9-.9L3 21l1.4-5.2A8.5 8.5 0 1 1 21 12z" /></svg>;
     case 'check':
       return <svg {...p}><circle cx="12" cy="12" r="9" /><path d="M8.5 12.5l2.3 2.3 4.7-5.3" /></svg>;
+    case 'tasks':
+      return <svg {...p}><rect x="3" y="5" width="18" height="16" rx="3" /><path d="M8 3v4M16 3v4M3 10h18" /></svg>;
+    case 'files':
+      return <svg {...p}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" /></svg>;
+    case 'browser':
+      return <svg {...p}><rect x="3" y="4" width="18" height="16" rx="3" /><line x1="3" y1="9" x2="21" y2="9" /></svg>;
     case 'cpu':
       return <svg {...p}><rect x="6" y="6" width="12" height="12" rx="3" /><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" /></svg>;
     case 'plug':
@@ -130,6 +195,12 @@ function integrationIconName(id: string): string {
   }
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function App() {
   const [authState, setAuthState] = useState<'checking' | 'setup' | 'login' | 'ready'>('checking');
   const [authErr, setAuthErr] = useState('');
@@ -144,6 +215,11 @@ export function App() {
   const [chatBusy, setChatBusy] = useState(false);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [editDrafts, setEditDrafts] = useState<Record<string, string>>({});
+  const [agentTasks, setAgentTasks] = useState<AgentTaskItem[]>([]);
+  const [scheduledJobs, setScheduledJobs] = useState<ScheduledJobItem[]>([]);
+  const [skills, setSkills] = useState<SkillItem[]>([]);
+  const [files, setFiles] = useState<FileItem[]>([]);
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [modelsData, setModelsData] = useState<ModelsPayload | null>(null);
   const [modelHealth, setModelHealth] = useState<Record<string, { ok: boolean; latency_ms?: number; testing?: boolean }>>({});
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
@@ -152,9 +228,22 @@ export function App() {
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [newMem, setNewMem] = useState('');
   const [newMemCat, setNewMemCat] = useState<'preference' | 'style' | 'fact' | 'project'>('preference');
+  const [editingMemId, setEditingMemId] = useState<string | null>(null);
+  const [editingMemText, setEditingMemText] = useState('');
   const [devices, setDevices] = useState<Array<{ id: string; name: string; revoked_at: string | null; last_seen_at: string | null }>>([]);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [killActive, setKillActive] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheck | null>(null);
+
+  // Tasks NL schedule form
+  const [jobTitle, setJobTitle] = useState('');
+  const [jobScheduleText, setJobScheduleText] = useState('');
+
+  // Browser state
+  const [browserStatus, setBrowserStatus] = useState<BrowserStatus>({ running: false, human_control: false, recording: false, recorded_steps_count: 0, allowlist: [] });
+  const [browserUrl, setBrowserUrl] = useState('');
+  const [browserFrame, setBrowserFrame] = useState<string | null>(null);
+  const [browserAudit, setBrowserAudit] = useState<Array<{ id: number; actor: string; action: string; url: string; ts: string }>>([]);
   const [allowlistText, setAllowlistText] = useState('');
 
   // Add model form
@@ -189,24 +278,36 @@ export function App() {
   const loadAll = useCallback(async () => {
     if (authState !== 'ready') return;
     try {
-      const [h, a, m, ints, mems, devs, ks, br] = await Promise.all([
+      const [h, a, t, sk, fl, us, m, ints, mems, devs, ks, br, brAudit] = await Promise.all([
         apiFetch<ChatMsg[]>('/v1/workspace/chat/history'),
         apiFetch<ApprovalItem[]>('/v1/workspace/approvals'),
+        apiFetch<{ agent_tasks: AgentTaskItem[]; scheduled_jobs: ScheduledJobItem[] }>('/v1/workspace/tasks'),
+        apiFetch<SkillItem[]>('/v1/workspace/skills'),
+        apiFetch<FileItem[]>('/v1/workspace/files'),
+        apiFetch<UsageSummary>('/v1/workspace/usage'),
         apiFetch<ModelsPayload>('/v1/web/models'),
         apiFetch<IntegrationItem[]>('/v1/integrations'),
         apiFetch<MemoryItem[]>('/v1/workspace/memories'),
         apiFetch<any[]>('/v1/web/devices'),
         apiFetch<{ active: boolean }>('/v1/security/kill-switch'),
-        apiFetch<{ allowlist: string[] }>('/v1/browser/status'),
+        apiFetch<BrowserStatus>('/v1/browser/status'),
+        apiFetch<any[]>('/v1/browser/audit'),
       ]);
       setMessages(h);
       setApprovals(a);
+      setAgentTasks(t.agent_tasks || []);
+      setScheduledJobs(t.scheduled_jobs || []);
+      setSkills(sk || []);
+      setFiles(fl || []);
+      setUsage(us);
       setModelsData(m);
       setIntegrations(ints);
       setMemories(mems);
       setDevices(devs);
       setKillActive(ks.active);
+      setBrowserStatus(br);
       setAllowlistText((br.allowlist || []).join('\n'));
+      setBrowserAudit(brAudit || []);
     } catch (e: any) {
       if (String(e.message || '').includes('401')) setAuthState('login');
     }
@@ -227,10 +328,10 @@ export function App() {
     }
   }
 
-  async function sendChat() {
-    const text = chatInput.trim();
+  async function sendChat(overrideText?: string) {
+    const text = (overrideText ?? chatInput).trim();
     if (!text || chatBusy) return;
-    setChatInput('');
+    if (!overrideText) setChatInput('');
     setChatBusy(true);
     setMessages((prev) => [...prev, { id: `u_${Date.now()}`, role: 'user', content: text, created_at: new Date().toISOString() }]);
     try {
@@ -241,7 +342,11 @@ export function App() {
       setMessages((prev) => [...prev, { id: `a_${Date.now()}`, role: 'assistant', content: resp.reply, created_at: new Date().toISOString() }]);
       loadAll();
     } catch (e: any) {
-      notify(e.message || 'تعذر إرسال الرسالة');
+      const errMsg = e.message || 'تعذر الاتصال بالنواة';
+      setMessages((prev) => [
+        ...prev,
+        { id: `e_${Date.now()}`, role: 'system', content: `تعذر إكمال الطلب: ${errMsg}`, created_at: new Date().toISOString(), error: true, retryText: text },
+      ]);
     } finally {
       setChatBusy(false);
     }
@@ -302,6 +407,17 @@ export function App() {
     loadAll();
   }
 
+  async function savePolicy(patch: Partial<ModelsPayload['config']['policy']>) {
+    if (!modelsData) return;
+    const nextPolicy = { ...modelsData.config.policy, ...patch };
+    await apiFetch('/v1/web/models', {
+      method: 'POST',
+      body: JSON.stringify({ profiles: modelsData.config.profiles, policy: nextPolicy }),
+    });
+    notify('تم حفظ السياسة');
+    loadAll();
+  }
+
   async function saveIntegration() {
     if (!activeIntegration) return;
     await apiFetch(`/v1/integrations/${activeIntegration.id}/configure`, {
@@ -337,6 +453,15 @@ export function App() {
     loadAll();
   }
 
+  async function refreshBrowserFrame() {
+    try {
+      const f = await apiFetch<{ running: boolean; image_b64: string | null }>('/v1/browser/frame');
+      setBrowserFrame(f.image_b64);
+    } catch {
+      setBrowserFrame(null);
+    }
+  }
+
   const pendingApprovals = approvals.filter((a) => a.status === 'PENDING_APPROVAL');
   const configuredModels: Array<{ profile: string; index: number; entry: ModelEntry }> = [];
   if (modelsData) {
@@ -370,6 +495,9 @@ export function App() {
     { id: 'home', label: 'الرئيسية', icon: 'home' },
     { id: 'chat', label: 'المحادثات', icon: 'chat', count: messages.length || undefined },
     { id: 'approvals', label: 'الموافقات', icon: 'check', count: pendingApprovals.length || undefined },
+    { id: 'tasks', label: 'المهام', icon: 'tasks', count: scheduledJobs.length || undefined },
+    { id: 'files', label: 'الملفات', icon: 'files', count: files.length || undefined },
+    { id: 'browser', label: 'المتصفح', icon: 'browser' },
   ];
 
   const settingsNav: Array<{ id: SectionId; label: string; icon: string; count?: number }> = [
@@ -380,9 +508,16 @@ export function App() {
     { id: 'security', label: 'الأمان والخصوصية', icon: 'shield' },
   ];
 
+  const q = sidebarSearch.trim().toLowerCase();
+  const filterNav = <T extends { label: string }>(items: T[]) =>
+    q ? items.filter((i) => i.label.toLowerCase().includes(q)) : items;
+
+  const filteredMainNav = filterNav(mainNav);
+  const filteredSettingsNav = filterNav(settingsNav);
+
   return (
     <div className="h-full flex p-3 gap-3 overflow-hidden" style={{ background: 'var(--s-bg)' }}>
-      {/* COLLAPSIBLE RIGHT SIDEBAR — Clean, no brand logo/text, toggle next to Search */}
+      {/* COLLAPSIBLE RIGHT SIDEBAR — Clean, no brand logo/text, no bottom status pill */}
       <aside
         className={`shrink-0 flex flex-col py-3 px-2 select-none transition-all duration-150 ${
           sidebarCollapsed ? 'w-[68px] items-center' : 'w-64'
@@ -415,8 +550,8 @@ export function App() {
         </div>
 
         {/* Main Navigation */}
-        <nav className="space-y-1 w-full">
-          {mainNav.map((item) => (
+        <nav className="space-y-1 w-full overflow-y-auto flex-1">
+          {filteredMainNav.map((item) => (
             <button
               key={item.id}
               title={item.label}
@@ -437,46 +572,39 @@ export function App() {
               ) : null}
             </button>
           ))}
-        </nav>
 
-        {/* Settings Group */}
-        {!sidebarCollapsed ? (
-          <div className="mt-6 mb-2 px-3.5 text-xs font-medium" style={{ color: 'var(--s-muted)' }}>الإعدادات</div>
-        ) : (
-          <div className="my-4 w-7" style={{ borderTop: '1px solid var(--s-border)' }} />
-        )}
-        <nav className="space-y-1 w-full">
-          {settingsNav.map((item) => (
-            <button
-              key={item.id}
-              title={item.label}
-              data-active={section === item.id}
-              onClick={() => setSection(item.id)}
-              className={`w-full flex items-center s-nav-item ${
-                sidebarCollapsed ? 'justify-center p-2.5' : 'justify-between px-3.5 py-2.5 text-sm'
-              }`}
-            >
-              <span className="flex items-center gap-3">
-                <Icon name={item.icon} />
-                {!sidebarCollapsed && <span>{item.label}</span>}
-              </span>
-              {!sidebarCollapsed && item.count ? (
-                <span className="text-xs" style={{ color: 'var(--s-muted)' }}>{item.count}</span>
-              ) : null}
-            </button>
-          ))}
+          {/* Settings Group */}
+          {filteredSettingsNav.length > 0 && (
+            <>
+              {!sidebarCollapsed ? (
+                <div className="mt-6 mb-2 px-3.5 text-xs font-medium" style={{ color: 'var(--s-muted)' }}>الإعدادات</div>
+              ) : (
+                <div className="my-4 w-7 mx-auto" style={{ borderTop: '1px solid var(--s-border)' }} />
+              )}
+              <div className="space-y-1">
+                {filteredSettingsNav.map((item) => (
+                  <button
+                    key={item.id}
+                    title={item.label}
+                    data-active={section === item.id}
+                    onClick={() => setSection(item.id)}
+                    className={`w-full flex items-center s-nav-item ${
+                      sidebarCollapsed ? 'justify-center p-2.5' : 'justify-between px-3.5 py-2.5 text-sm'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3">
+                      <Icon name={item.icon} />
+                      {!sidebarCollapsed && <span>{item.label}</span>}
+                    </span>
+                    {!sidebarCollapsed && item.count ? (
+                      <span className="text-xs" style={{ color: 'var(--s-muted)' }}>{item.count}</span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </nav>
-
-        {/* Bottom Quiet Status */}
-        <div className="mt-auto pt-4 w-full px-1">
-          <div className={`flex items-center rounded-2xl s-card ${sidebarCollapsed ? 'justify-center p-2.5' : 'justify-between px-3.5 py-2.5'}`}>
-            <span className="flex items-center gap-2 text-xs" style={{ color: 'var(--s-secondary)' }}>
-              <span className="w-2 h-2 rounded-full" style={{ background: killActive ? 'var(--s-danger)' : 'var(--s-success)' }} />
-              {!sidebarCollapsed && (killActive ? 'متوقف' : 'يعمل')}
-            </span>
-            {!sidebarCollapsed && <span className="text-xs font-mono" style={{ color: 'var(--s-muted)' }}>v2.0</span>}
-          </div>
-        </div>
       </aside>
 
       {/* INSET ROUNDED MAIN CANVAS */}
@@ -492,6 +620,23 @@ export function App() {
                 </div>
                 <button onClick={() => setSection('chat')} className="px-5 py-2.5 text-sm s-btn-primary">محادثة جديدة</button>
               </div>
+
+              {usage && (
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="s-card p-4">
+                    <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>استهلاك اليوم</div>
+                    <div className="text-lg font-semibold mt-1 font-mono">{(usage.today.tokens_in + usage.today.tokens_out).toLocaleString()}</div>
+                  </div>
+                  <div className="s-card p-4">
+                    <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>التكلفة التقديرية</div>
+                    <div className="text-lg font-semibold mt-1 font-mono" dir="ltr">${usage.today.cost_usd.toFixed(4)}</div>
+                  </div>
+                  <div className="s-card p-4">
+                    <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>الموافقات المعلقة</div>
+                    <div className="text-lg font-semibold mt-1 font-mono">{pendingApprovals.length}</div>
+                  </div>
+                </div>
+              )}
 
               <div className="s-card p-5 space-y-2">
                 <div className="flex items-center justify-between px-2 pb-1">
@@ -554,6 +699,13 @@ export function App() {
                       <div key={m.id} className="flex justify-start">
                         <div className="px-4 py-2.5 rounded-2xl max-w-[82%] whitespace-pre-wrap text-[15px] s-card">{m.content}</div>
                       </div>
+                    ) : m.error ? (
+                      <div key={m.id} className="s-card p-4 flex items-center justify-between gap-3" style={{ borderColor: 'var(--s-danger)' }}>
+                        <span className="text-sm" style={{ color: 'var(--s-danger)' }}>{m.content}</span>
+                        {m.retryText && (
+                          <button onClick={() => sendChat(m.retryText)} className="px-3.5 py-1.5 text-xs s-btn-ghost shrink-0">إعادة المحاولة</button>
+                        )}
+                      </div>
                     ) : (
                       <div key={m.id} className="whitespace-pre-wrap text-[15px] leading-[1.75] px-1">{m.content}</div>
                     )
@@ -573,7 +725,7 @@ export function App() {
                   className="flex-1 bg-transparent resize-none border-0 outline-none px-3 py-2 text-[15px]"
                   style={{ color: 'var(--s-text)' }}
                 />
-                <button disabled={chatBusy || !chatInput.trim()} onClick={sendChat} className="w-10 h-10 flex items-center justify-center s-btn-primary shrink-0" aria-label="إرسال">
+                <button disabled={chatBusy || !chatInput.trim()} onClick={() => sendChat()} className="w-10 h-10 flex items-center justify-center s-btn-primary shrink-0" aria-label="إرسال">
                   <Icon name="send" />
                 </button>
               </div>
@@ -613,6 +765,218 @@ export function App() {
                     )}
                   </div>
                 ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TASKS, NL SCHEDULER & SKILLS */}
+        {section === 'tasks' && (
+          <div className="flex-1 overflow-y-auto p-8">
+            <div className="max-w-3xl mx-auto space-y-6">
+              <h1 className="text-2xl font-semibold">المهام والجدولة</h1>
+
+              {/* Natural Language Schedule */}
+              <div className="s-card p-5 space-y-3">
+                <h2 className="text-sm font-semibold">جدولة مهمة باللغة الطبيعية</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} placeholder="عنوان المهمة (مثال: إيجاز الصباح)" className="px-3.5 py-2.5 text-sm s-input" />
+                  <input value={jobScheduleText} onChange={(e) => setJobScheduleText(e.target.value)} placeholder="الوقت (مثال: كل يوم الساعة 8 صباحاً)" className="px-3.5 py-2.5 text-sm s-input" />
+                </div>
+                <button
+                  onClick={async () => {
+                    if (!jobTitle.trim() || !jobScheduleText.trim()) return;
+                    await apiFetch('/v1/workspace/jobs/schedule', {
+                      method: 'POST',
+                      body: JSON.stringify({ title: jobTitle.trim(), schedule_text: jobScheduleText.trim() }),
+                    });
+                    setJobTitle('');
+                    setJobScheduleText('');
+                    notify('تمت جدولة المهمة');
+                    loadAll();
+                  }}
+                  className="px-5 py-2 text-sm s-btn-primary"
+                >
+                  جدولة
+                </button>
+              </div>
+
+              {/* Active Queue Tasks */}
+              <div className="s-card p-5 space-y-2">
+                <h2 className="text-sm font-semibold px-2">طابور المهام</h2>
+                {agentTasks.length === 0 ? (
+                  <p className="text-xs px-2" style={{ color: 'var(--s-muted)' }}>لا توجد مهام في الطابور.</p>
+                ) : (
+                  agentTasks.map((t) => (
+                    <div key={t.id} className="s-row px-3.5 py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium">{t.kind} <span className="text-xs font-mono" style={{ color: 'var(--s-muted)' }}>({t.status})</span></div>
+                        {t.error && <div className="text-xs mt-0.5" style={{ color: 'var(--s-danger)' }}>{t.error}</div>}
+                      </div>
+                      {(t.status === 'PENDING' || t.status === 'RUNNING') && (
+                        <button
+                          onClick={async () => {
+                            await apiFetch(`/v1/workspace/tasks/${t.id}/cancel`, { method: 'POST' });
+                            notify('تم إلغاء المهمة');
+                            loadAll();
+                          }}
+                          className="px-3 py-1 text-xs s-btn-danger shrink-0"
+                        >
+                          إلغاء
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Scheduled Jobs */}
+              <div className="s-card p-5 space-y-2">
+                <h2 className="text-sm font-semibold px-2">المهام المجدولة</h2>
+                {scheduledJobs.length === 0 ? (
+                  <p className="text-xs px-2" style={{ color: 'var(--s-muted)' }}>لا توجد مهام مجدولة.</p>
+                ) : (
+                  scheduledJobs.map((j) => (
+                    <div key={j.id} className="s-row px-3.5 py-2.5 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-medium">{j.payload.title || j.kind}</div>
+                        <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>{j.payload.summary_ar || j.run_at}</div>
+                      </div>
+                      <span className="text-xs px-2.5 py-0.5 rounded-full" style={{ background: 'var(--s-canvas)', color: 'var(--s-secondary)' }}>{j.status}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Skill Proposals */}
+              {skills.length > 0 && (
+                <div className="s-card p-5 space-y-2">
+                  <h2 className="text-sm font-semibold px-2">المهارات المقترحة</h2>
+                  {skills.map((s) => (
+                    <div key={s.id} className="s-row px-3.5 py-3 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-medium">{s.name}</div>
+                        <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>{s.description}</div>
+                      </div>
+                      {s.status === 'PENDING_APPROVAL' ? (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button onClick={async () => { await apiFetch(`/v1/workspace/skills/${s.id}/decide`, { method: 'POST', body: JSON.stringify({ decision: 'APPROVE' }) }); notify('تم اعتماد المهارة'); loadAll(); }} className="px-3.5 py-1 text-xs s-btn-primary">اعتماد</button>
+                          <button onClick={async () => { await apiFetch(`/v1/workspace/skills/${s.id}/decide`, { method: 'POST', body: JSON.stringify({ decision: 'REJECT' }) }); notify('تم رفض المهارة'); loadAll(); }} className="px-3 py-1 text-xs s-btn-danger">رفض</button>
+                        </div>
+                      ) : (
+                        <span className="text-xs" style={{ color: 'var(--s-muted)' }}>{s.status}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* FILES */}
+        {section === 'files' && (
+          <div className="flex-1 overflow-y-auto p-8">
+            <div className="max-w-3xl mx-auto space-y-6">
+              <h1 className="text-2xl font-semibold">الملفات</h1>
+              <div className="s-card p-4 space-y-1">
+                {files.length === 0 ? (
+                  <p className="text-sm p-3" style={{ color: 'var(--s-muted)' }}>لا توجد ملفات محفوظة حالياً.</p>
+                ) : (
+                  files.map((f) => (
+                    <div key={f.id} className="s-row px-4 py-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium truncate">{f.filename}</div>
+                        <div className="text-xs" style={{ color: 'var(--s-muted)' }}>{f.mime} · {formatBytes(f.size_bytes)}</div>
+                      </div>
+                      <a href={f.download_url} target="_blank" rel="noreferrer" className="px-3.5 py-1.5 text-xs s-btn-ghost shrink-0">تنزيل</a>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* PRIVATE BROWSER */}
+        {section === 'browser' && (
+          <div className="flex-1 overflow-y-auto p-8">
+            <div className="max-w-3xl mx-auto space-y-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h1 className="text-2xl font-semibold">المتصفح المعزول</h1>
+                  <p className="text-sm mt-0.5" style={{ color: 'var(--s-secondary)' }}>ملف منفصل تماماً عن متصفحك الشخصي مع خيار استلام التحكم</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {browserStatus.running ? (
+                    <button onClick={async () => { await apiFetch('/v1/browser/stop', { method: 'POST' }); setBrowserFrame(null); notify('تم إيقاف المتصفح'); loadAll(); }} className="px-4 py-2 text-xs s-btn-danger">إيقاف</button>
+                  ) : (
+                    <button onClick={async () => { await apiFetch('/v1/browser/start', { method: 'POST' }); notify('تم تشغيل المتصفح'); loadAll(); refreshBrowserFrame(); }} className="px-4 py-2 text-xs s-btn-primary">تشغيل المتصفح</button>
+                  )}
+                </div>
+              </div>
+
+              <div className="s-card p-5 space-y-4">
+                <div className="flex items-center gap-2">
+                  <input
+                    value={browserUrl}
+                    onChange={(e) => setBrowserUrl(e.target.value)}
+                    placeholder="https://example.com"
+                    dir="ltr"
+                    className="flex-1 px-3.5 py-2 text-sm s-input font-mono"
+                  />
+                  <button
+                    onClick={async () => {
+                      if (!browserUrl.trim()) return;
+                      try {
+                        await apiFetch('/v1/browser/navigate', { method: 'POST', body: JSON.stringify({ url: browserUrl.trim() }) });
+                        notify('تم الانتقال للرابط');
+                        refreshBrowserFrame();
+                        loadAll();
+                      } catch (e: any) {
+                        notify(e.message || 'تعذر فتح الرابط');
+                      }
+                    }}
+                    className="px-4 py-2 text-sm s-btn-primary shrink-0"
+                  >
+                    انتقال
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={async () => {
+                      const next = !browserStatus.human_control;
+                      await apiFetch('/v1/browser/takeover', { method: 'POST', body: JSON.stringify({ enabled: next, record_skill: false }) });
+                      notify(next ? 'تم استلام التحكم اليدوي' : 'تمت إعادة التحكم للمساعد');
+                      loadAll();
+                    }}
+                    className={browserStatus.human_control ? 'px-4 py-1.5 text-xs s-btn-primary' : 'px-4 py-1.5 text-xs s-btn-ghost'}
+                  >
+                    {browserStatus.human_control ? 'إنهاء استلام التحكم' : 'استلام التحكم (QR / تسجيل دخول)'}
+                  </button>
+                  <button onClick={refreshBrowserFrame} className="px-4 py-1.5 text-xs s-btn-ghost">تحديث العرض</button>
+                </div>
+
+                {browserFrame ? (
+                  <img src={`data:image/png;base64,${browserFrame}`} alt="بث المتصفح" className="w-full rounded-xl border" style={{ borderColor: 'var(--s-border)' }} />
+                ) : (
+                  <div className="h-48 rounded-xl flex items-center justify-center text-xs" style={{ background: 'var(--s-canvas)', color: 'var(--s-muted)', border: '1px solid var(--s-border)' }}>
+                    {browserStatus.running ? 'اضغط "تحديث العرض" لعرض الصفحة الحالية' : 'شغّل المتصفح المعزول للبدء'}
+                  </div>
+                )}
+              </div>
+
+              {browserAudit.length > 0 && (
+                <div className="s-card p-5 space-y-2">
+                  <h2 className="text-sm font-semibold px-2">سجل خطوات المتصفح</h2>
+                  {browserAudit.slice(0, 10).map((b) => (
+                    <div key={b.id} className="s-row px-3.5 py-2 flex items-center justify-between text-xs">
+                      <span className="truncate font-mono" dir="ltr">{b.action} · {b.url}</span>
+                      <span style={{ color: 'var(--s-muted)' }}>{b.actor}</span>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           </div>
@@ -740,6 +1104,29 @@ export function App() {
           <div className="flex-1 overflow-y-auto p-8">
             <div className="max-w-3xl mx-auto space-y-6">
               <h1 className="text-2xl font-semibold">القيود والصلاحيات</h1>
+
+              {modelsData && (
+                <div className="s-card p-5 space-y-4">
+                  <h2 className="text-sm font-semibold">سياسات الخصوصية والتكلفة</h2>
+                  <label className="flex items-center justify-between gap-3 text-sm cursor-pointer">
+                    <span>السماح بالنماذج السحابية للبيانات الحساسة</span>
+                    <input
+                      type="checkbox"
+                      checked={modelsData.config.policy.allow_cloud_for_sensitive}
+                      onChange={(e) => savePolicy({ allow_cloud_for_sensitive: e.target.checked })}
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-3 text-sm cursor-pointer">
+                    <span>منع النماذج المجانية (التي قد تدرّب على بياناتك)</span>
+                    <input
+                      type="checkbox"
+                      checked={modelsData.config.policy.forbid_free_tier}
+                      onChange={(e) => savePolicy({ forbid_free_tier: e.target.checked })}
+                    />
+                  </label>
+                </div>
+              )}
+
               <div className="s-card p-5 space-y-3">
                 <h2 className="text-sm font-semibold">المواقع المسموحة للمتصفح</h2>
                 <textarea rows={4} value={allowlistText} onChange={(e) => setAllowlistText(e.target.value)} placeholder="نطاق واحد في كل سطر (مثال: google.com)" dir="ltr" className="w-full p-3.5 text-sm s-input font-mono" />
@@ -757,7 +1144,7 @@ export function App() {
           </div>
         )}
 
-        {/* PREFERENCES */}
+        {/* PREFERENCES & MEMORY */}
         {section === 'preferences' && (
           <div className="flex-1 overflow-y-auto p-8">
             <div className="max-w-3xl mx-auto space-y-6">
@@ -775,11 +1162,34 @@ export function App() {
               <div className="s-card p-4 space-y-1">
                 {memories.map((m) => (
                   <div key={m.id} className="s-row px-4 py-3 flex items-center justify-between gap-3">
-                    <div>
-                      <div className="text-sm">{m.content}</div>
-                      <div className="text-xs mt-0.5" style={{ color: 'var(--s-muted)' }}>{m.category}</div>
-                    </div>
-                    <button onClick={async () => { await apiFetch(`/v1/workspace/memories/${m.id}`, { method: 'DELETE' }); loadAll(); }} className="px-3 py-1 text-xs s-btn-danger">حذف</button>
+                    {editingMemId === m.id ? (
+                      <div className="flex-1 flex items-center gap-2">
+                        <input value={editingMemText} onChange={(e) => setEditingMemText(e.target.value)} className="flex-1 px-3 py-1.5 text-sm s-input" />
+                        <button
+                          onClick={async () => {
+                            await apiFetch(`/v1/workspace/memories/${m.id}`, { method: 'PUT', body: JSON.stringify({ content: editingMemText }) });
+                            setEditingMemId(null);
+                            notify('تم التحديث');
+                            loadAll();
+                          }}
+                          className="px-3 py-1 text-xs s-btn-primary"
+                        >
+                          حفظ
+                        </button>
+                        <button onClick={() => setEditingMemId(null)} className="px-3 py-1 text-xs s-btn-ghost">إلغاء</button>
+                      </div>
+                    ) : (
+                      <>
+                        <div>
+                          <div className="text-sm">{m.content}</div>
+                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-muted)' }}>{m.category}</div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button onClick={() => { setEditingMemId(m.id); setEditingMemText(m.content); }} className="px-3 py-1 text-xs s-btn-ghost">تعديل</button>
+                          <button onClick={async () => { await apiFetch(`/v1/workspace/memories/${m.id}`, { method: 'DELETE' }); loadAll(); }} className="px-3 py-1 text-xs s-btn-danger">حذف</button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 ))}
               </div>
@@ -809,6 +1219,7 @@ export function App() {
                   {killActive ? 'إعادة التفعيل' : 'إيقاف فوري'}
                 </button>
               </div>
+
               <div className="s-card p-5 space-y-4">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold">الأجهزة المقترنة</h2>
@@ -826,6 +1237,29 @@ export function App() {
                     </div>
                   ))}
                 </div>
+              </div>
+
+              <div className="s-card p-5 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-sm font-semibold">التحديثات</div>
+                  <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>
+                    {updateInfo
+                      ? updateInfo.update_available
+                        ? `يتوفر إصدار جديد: v${updateInfo.latest_version}`
+                        : `النظام محدّث (v${updateInfo.current_version})`
+                      : 'التحقق من توفر تحديثات جديدة'}
+                  </div>
+                </div>
+                <button
+                  onClick={async () => {
+                    const info = await apiFetch<UpdateCheck>('/v1/system/update-check');
+                    setUpdateInfo(info);
+                    notify(info.update_available ? `يتوفر إصدار v${info.latest_version}` : 'النظام على أحدث إصدار');
+                  }}
+                  className="px-4 py-2 text-xs s-btn-ghost"
+                >
+                  فحص التحديثات
+                </button>
               </div>
             </div>
           </div>
