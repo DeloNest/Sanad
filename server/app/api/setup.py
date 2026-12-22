@@ -297,6 +297,98 @@ async def save_setup_preferences(
     }
 
 
+class AdminProfileUpdateRequest(BaseModel):
+    display_name: str = Field(default="", max_length=80)
+    username: str | None = Field(default=None, min_length=3, max_length=64)
+
+
+class AdminPasswordChangeRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+@router.get("/v1/admin/profile")
+async def get_admin_profile(
+    _actor: str = Depends(require_web_auth),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """جلب بيانات الملف الشخصي للمدير وإعدادات الإدارة العامة."""
+    from app.api.health import APP_VERSION
+
+    admin = await _get_setting_dict(session, ADMIN_ACCOUNT_KEY)
+    cfg = await _get_setting_dict(session, HOST_CONFIG_KEY)
+    return {
+        "username": admin.get("username", "admin"),
+        "display_name": admin.get("display_name", ""),
+        "created_at": admin.get("created_at"),
+        "language": cfg.get("language", "ar"),
+        "web_client_sharing": bool(cfg.get("web_client_sharing", True)),
+        "public_url": cfg.get("public_url", ""),
+        "version": APP_VERSION,
+        "docker_image": "ghcr.io/delonest/sanad-core:latest",
+    }
+
+
+@router.put("/v1/admin/profile")
+async def update_admin_profile(
+    req: AdminProfileUpdateRequest,
+    actor: str = Depends(require_web_auth),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """تحديث اسم العرض أو اسم المستخدم للمدير."""
+    admin = await _get_setting_dict(session, ADMIN_ACCOUNT_KEY)
+    if req.display_name is not None:
+        admin["display_name"] = req.display_name.strip()
+    if req.username and req.username.strip():
+        admin["username"] = req.username.strip().lower()
+    await _set_setting_dict(session, ADMIN_ACCOUNT_KEY, admin)
+    await append_audit_log(
+        session=session,
+        actor=actor,
+        event="admin_profile_updated",
+        ref_id=str(admin.get("username", "admin")),
+    )
+    await session.commit()
+    return {
+        "ok": True,
+        "username": admin.get("username", "admin"),
+        "display_name": admin.get("display_name", ""),
+    }
+
+
+@router.post("/v1/admin/password")
+async def change_admin_password(
+    req: AdminPasswordChangeRequest,
+    actor: str = Depends(require_web_auth),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, bool]:
+    """تغيير كلمة مرور المدير بعد التحقق من الكلمة الحالية."""
+    admin = await _get_setting_dict(session, ADMIN_ACCOUNT_KEY)
+    stored_hash = str(admin.get("password_hash") or "")
+    if stored_hash and not _verify_password(req.current_password, stored_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="كلمة المرور الحالية غير صحيحة",
+        )
+    admin["password_hash"] = _hash_password(req.new_password)
+    await _set_setting_dict(session, ADMIN_ACCOUNT_KEY, admin)
+    await append_audit_log(
+        session=session,
+        actor=actor,
+        event="admin_password_changed",
+        ref_id=str(admin.get("username", "admin")),
+    )
+    await session.commit()
+    return {"ok": True}
+
+
+@router.post("/v1/auth/logout")
+async def logout_admin(response: Response) -> dict[str, bool]:
+    """تسجيل الخروج وحذف جلسة المتصفح."""
+    response.delete_cookie(SESSION_COOKIE_NAME)
+    return {"ok": True}
+
+
 @router.post("/v1/setup/complete")
 async def complete_setup(
     actor: str = Depends(require_web_auth),

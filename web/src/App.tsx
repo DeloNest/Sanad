@@ -1,7 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, loginPasskey } from './api';
+import { MessageContent } from './MessageContent';
 import { QrBox } from './QrBox';
 import { SetupStatus, SetupWizard } from './SetupWizard';
+
+declare global {
+  interface Window {
+    pywebview?: {
+      api?: {
+        minimize?: () => void;
+        toggle_maximize?: () => Promise<boolean>;
+        close?: () => void;
+      };
+    };
+  }
+}
 
 type SectionId =
   | 'home'
@@ -14,7 +27,8 @@ type SectionId =
   | 'integrations'
   | 'permissions'
   | 'preferences'
-  | 'security';
+  | 'security'
+  | 'profile';
 
 interface ChatMsg {
   id: string;
@@ -178,6 +192,8 @@ function Icon({ name, size = 17 }: { name: string; size?: number }) {
       return <svg {...p}><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>;
     case 'grid':
       return <svg {...p}><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></svg>;
+    case 'user':
+      return <svg {...p}><circle cx="12" cy="8" r="4" /><path d="M4 20a8 8 0 0 1 16 0" /></svg>;
     default:
       return <svg {...p}><circle cx="12" cy="12" r="8" /></svg>;
   }
@@ -215,6 +231,21 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarSearch, setSidebarSearch] = useState('');
   const [toast, setToast] = useState('');
+  const [isDesktopApp, setIsDesktopApp] = useState<boolean>(() => Boolean(window.pywebview?.api));
+
+  // Admin profile & management
+  const [adminUsername, setAdminUsername] = useState('admin');
+  const [adminDisplayName, setAdminDisplayName] = useState('');
+  const [adminVersion, setAdminVersion] = useState('2.2.0');
+  const [currentPw, setCurrentPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+
+  useEffect(() => {
+    const onReady = () => setIsDesktopApp(Boolean(window.pywebview?.api));
+    window.addEventListener('pywebviewready', onReady);
+    if (window.pywebview?.api) setIsDesktopApp(true);
+    return () => window.removeEventListener('pywebviewready', onReady);
+  }, []);
 
   // Core data
   const [messages, setMessages] = useState<ChatMsg[]>([]);
@@ -289,7 +320,7 @@ export function App() {
   const loadAll = useCallback(async () => {
     if (authState !== 'ready') return;
     try {
-      const [h, a, t, sk, fl, us, m, ints, mems, devs, ks, br, brAudit] = await Promise.all([
+      const [h, a, t, sk, fl, us, m, ints, mems, devs, ks, br, brAudit, prof] = await Promise.all([
         apiFetch<ChatMsg[]>('/v1/workspace/chat/history'),
         apiFetch<ApprovalItem[]>('/v1/workspace/approvals'),
         apiFetch<{ agent_tasks: AgentTaskItem[]; scheduled_jobs: ScheduledJobItem[] }>('/v1/workspace/tasks'),
@@ -303,6 +334,7 @@ export function App() {
         apiFetch<{ active: boolean }>('/v1/security/kill-switch'),
         apiFetch<BrowserStatus>('/v1/browser/status'),
         apiFetch<any[]>('/v1/browser/audit'),
+        apiFetch<{ username: string; display_name: string; version: string }>('/v1/admin/profile'),
       ]);
       setMessages(h);
       setApprovals(a);
@@ -319,6 +351,9 @@ export function App() {
       setBrowserStatus(br);
       setAllowlistText((br.allowlist || []).join('\n'));
       setBrowserAudit(brAudit || []);
+      setAdminUsername(prof.username || 'admin');
+      setAdminDisplayName(prof.display_name || '');
+      setAdminVersion(prof.version || '2.2.0');
     } catch (e: any) {
       if (String(e.message || '').includes('401')) setAuthState('login');
     }
@@ -567,6 +602,7 @@ export function App() {
     { id: 'permissions', label: 'القيود والصلاحيات', icon: 'sliders' },
     { id: 'preferences', label: 'التفضيلات والذاكرة', icon: 'bookmark', count: memories.length || undefined },
     { id: 'security', label: 'الأمان والخصوصية', icon: 'shield' },
+    { id: 'profile', label: 'الملف الشخصي والإدارة', icon: 'user' },
   ];
 
   const q = sidebarSearch.trim().toLowerCase();
@@ -669,7 +705,39 @@ export function App() {
       </aside>
 
       {/* INSET ROUNDED MAIN CANVAS */}
-      <main className="flex-1 s-canvas flex flex-col overflow-hidden min-w-0">
+      <main className="flex-1 s-canvas flex flex-col overflow-hidden min-w-0 relative">
+        {/* Frameless Windows Desktop In-App Window Controls (No title bar, no app name) */}
+        {isDesktopApp && (
+          <div className="pywebview-drag-region h-9 shrink-0 flex items-center justify-end px-3 gap-1 select-none" dir="ltr">
+            <button
+              onClick={() => window.pywebview?.api?.minimize?.()}
+              title="تصغير"
+              aria-label="تصغير"
+              className="w-8 h-7 rounded-lg flex items-center justify-center s-row"
+              style={{ color: 'var(--s-secondary)' }}
+            >
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><line x1="2" y1="6" x2="10" y2="6" /></svg>
+            </button>
+            <button
+              onClick={() => window.pywebview?.api?.toggle_maximize?.()}
+              title="تكبير / استعادة"
+              aria-label="تكبير"
+              className="w-8 h-7 rounded-lg flex items-center justify-center s-row"
+              style={{ color: 'var(--s-secondary)' }}
+            >
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="8" height="8" rx="1.5" /></svg>
+            </button>
+            <button
+              onClick={() => window.pywebview?.api?.close?.()}
+              title="إغلاق"
+              aria-label="إغلاق"
+              className="w-8 h-7 rounded-lg flex items-center justify-center transition-colors hover:bg-red-500/20 hover:text-red-400"
+              style={{ color: 'var(--s-secondary)' }}
+            >
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" /><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" /></svg>
+            </button>
+          </div>
+        )}
         {/* HOME */}
         {section === 'home' && (
           <div className="flex-1 overflow-y-auto p-8">
@@ -768,7 +836,9 @@ export function App() {
                         )}
                       </div>
                     ) : (
-                      <div key={m.id} className="whitespace-pre-wrap text-[15px] leading-[1.75] px-1">{m.content}</div>
+                      <div key={m.id} className="px-1">
+                        <MessageContent text={m.content} />
+                      </div>
                     )
                   )
                 )}
@@ -1365,6 +1435,135 @@ export function App() {
                 >
                   فحص التحديثات
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {/* PROFILE & ADMIN */}
+        {section === 'profile' && (
+          <div className="flex-1 overflow-y-auto p-8">
+            <div className="max-w-3xl mx-auto space-y-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h1 className="text-2xl font-semibold">الملف الشخصي والإدارة</h1>
+                  <p className="text-sm mt-0.5" style={{ color: 'var(--s-secondary)' }}>إدارة حساب المدير وكلمة المرور وتحديثات الخادم</p>
+                </div>
+                <button
+                  onClick={async () => {
+                    await apiFetch('/v1/auth/logout', { method: 'POST' });
+                    setAuthState('login');
+                  }}
+                  className="px-4 py-2 text-xs s-btn-danger"
+                >
+                  تسجيل الخروج
+                </button>
+              </div>
+
+              {/* Admin Profile */}
+              <div className="s-card p-5 space-y-4">
+                <h2 className="text-sm font-semibold">بيانات المدير</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="block text-xs" style={{ color: 'var(--s-secondary)' }}>الاسم الظاهر</label>
+                    <input
+                      value={adminDisplayName}
+                      onChange={(e) => setAdminDisplayName(e.target.value)}
+                      placeholder="اسمك الشخصي"
+                      className="w-full px-3.5 py-2.5 text-sm s-input"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs" style={{ color: 'var(--s-secondary)' }}>اسم المستخدم</label>
+                    <input
+                      value={adminUsername}
+                      onChange={(e) => setAdminUsername(e.target.value)}
+                      dir="ltr"
+                      className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
+                    />
+                  </div>
+                </div>
+                <button
+                  onClick={async () => {
+                    await apiFetch('/v1/admin/profile', {
+                      method: 'PUT',
+                      body: JSON.stringify({ display_name: adminDisplayName, username: adminUsername }),
+                    });
+                    notify('تم تحديث بيانات الملف الشخصي');
+                  }}
+                  className="px-5 py-2 text-sm s-btn-primary"
+                >
+                  حفظ التغييرات
+                </button>
+              </div>
+
+              {/* Change Password */}
+              <div className="s-card p-5 space-y-4">
+                <h2 className="text-sm font-semibold">تغيير كلمة المرور</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="password"
+                    value={currentPw}
+                    onChange={(e) => setCurrentPw(e.target.value)}
+                    placeholder="كلمة المرور الحالية"
+                    dir="ltr"
+                    className="px-3.5 py-2.5 text-sm s-input font-mono"
+                  />
+                  <input
+                    type="password"
+                    value={newPw}
+                    onChange={(e) => setNewPw(e.target.value)}
+                    placeholder="كلمة المرور الجديدة (8 أحرف فأكثر)"
+                    dir="ltr"
+                    className="px-3.5 py-2.5 text-sm s-input font-mono"
+                  />
+                </div>
+                <button
+                  onClick={async () => {
+                    if (newPw.length < 8) {
+                      notify('كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل');
+                      return;
+                    }
+                    try {
+                      await apiFetch('/v1/admin/password', {
+                        method: 'POST',
+                        body: JSON.stringify({ current_password: currentPw, new_password: newPw }),
+                      });
+                      setCurrentPw('');
+                      setNewPw('');
+                      notify('تم تغيير كلمة المرور بنجاح');
+                    } catch (e: any) {
+                      notify(e.message || 'تعذر تغيير كلمة المرور');
+                    }
+                  }}
+                  className="px-5 py-2 text-sm s-btn-primary"
+                >
+                  تحديث كلمة المرور
+                </button>
+              </div>
+
+              {/* System & Docker Updates */}
+              <div className="s-card p-5 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold">إصدار النظام والتحديثات</div>
+                    <div className="text-xs mt-0.5 font-mono" dir="ltr" style={{ color: 'var(--s-secondary)' }}>
+                      v{adminVersion} · ghcr.io/delonest/sanad-core:latest
+                    </div>
+                  </div>
+                  <button
+                    onClick={async () => {
+                      const info = await apiFetch<UpdateCheck>('/v1/system/update-check');
+                      setUpdateInfo(info);
+                      notify(info.update_available ? `يتوفر إصدار v${info.latest_version}` : 'النظام على أحدث إصدار');
+                    }}
+                    className="px-4 py-2 text-xs s-btn-ghost"
+                  >
+                    فحص التحديثات
+                  </button>
+                </div>
+                <div className="p-3 rounded-xl text-xs font-mono" dir="ltr" style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-border)', color: 'var(--s-secondary)' }}>
+                  docker compose pull && docker compose up -d
+                </div>
               </div>
             </div>
           </div>

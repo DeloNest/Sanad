@@ -1,6 +1,6 @@
-; Inno Setup 6 — Sanad Server (Windows Background Host + Web UI)
+; Inno Setup 6 — Sanad Server (Windows Background Host + Web UI + Official Icon)
 #ifndef AppVersion
-  #define AppVersion "2.1.0"
+  #define AppVersion "2.2.0"
 #endif
 
 [Setup]
@@ -14,7 +14,7 @@ DefaultGroupName=Sanad Server
 OutputDir=..\..\release-artifacts
 OutputBaseFilename=SanadServerSetup-v{#AppVersion}
 SetupIconFile=sanad.ico
-UninstallDisplayIcon={app}\SanadServer.exe
+UninstallDisplayIcon={app}\sanad.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -26,13 +26,15 @@ Name: "autostart"; Description: "تشغيل Sanad Server تلقائياً مع �
 
 [Files]
 Source: "dist\SanadServer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "sanad.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Sanad Server"; Filename: "{app}\SanadServer.exe"
+Name: "{group}\Sanad Server"; Filename: "{app}\SanadServer.exe"; IconFilename: "{app}\sanad.ico"
 Name: "{group}\إلغاء تثبيت Sanad Server"; Filename: "{uninstallexe}"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "SanadServer"; ValueData: """{app}\SanadServer.exe"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
+Filename: "ie4uinit.exe"; Parameters: "-show"; Flags: runhidden nowait; Check: FileExists(ExpandConstant('{sys}\ie4uinit.exe'))
 Filename: "{app}\SanadServer.exe"; Description: "تشغيل Sanad Server وفتح معالج الإعداد في المتصفح"; Flags: nowait postinstall skipifsilent

@@ -1,6 +1,6 @@
-; Inno Setup 6 — Sanad Desktop Application (Native Window, No Browser Needed)
+; Inno Setup 6 — Sanad Desktop Application (Frameless Native Window + Official Icon)
 #ifndef AppVersion
-  #define AppVersion "2.1.0"
+  #define AppVersion "2.2.0"
 #endif
 
 [Setup]
@@ -14,7 +14,7 @@ DefaultGroupName=Sanad
 OutputDir=..\..\release-artifacts
 OutputBaseFilename=SanadDesktopSetup-v{#AppVersion}
 SetupIconFile=sanad.ico
-UninstallDisplayIcon={app}\SanadDesktop.exe
+UninstallDisplayIcon={app}\sanad.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -26,11 +26,13 @@ Name: "desktopicon"; Description: "إنشاء اختصار Sanad على سطح �
 
 [Files]
 Source: "dist\SanadDesktop\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "sanad.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Sanad"; Filename: "{app}\SanadDesktop.exe"
+Name: "{group}\Sanad"; Filename: "{app}\SanadDesktop.exe"; IconFilename: "{app}\sanad.ico"
 Name: "{group}\إلغاء تثبيت Sanad"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Sanad"; Filename: "{app}\SanadDesktop.exe"; Tasks: desktopicon
+Name: "{autodesktop}\Sanad"; Filename: "{app}\SanadDesktop.exe"; IconFilename: "{app}\sanad.ico"; Tasks: desktopicon
 
 [Run]
+Filename: "ie4uinit.exe"; Parameters: "-show"; Flags: runhidden nowait; Check: FileExists(ExpandConstant('{sys}\ie4uinit.exe'))
 Filename: "{app}\SanadDesktop.exe"; Description: "تشغيل تطبيق Sanad الآن"; Flags: nowait postinstall skipifsilent

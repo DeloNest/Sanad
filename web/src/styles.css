@@ -36,10 +36,21 @@ body,
   padding: 0;
   background-color: var(--s-bg);
   color: var(--s-text);
-  font-family: 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
+  font-family: 'Cairo', system-ui, -apple-system, sans-serif;
   font-size: 15px;
-  line-height: 1.7;
+  line-height: 1.75;
   -webkit-font-smoothing: antialiased;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace !important;
+}
+
+.hljs {
+  background: transparent !important;
+  padding: 0 !important;
 }
 
 .s-canvas {
