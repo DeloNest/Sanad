@@ -690,7 +690,7 @@ fun ServerInfoDialog(
 ) {
     val context = LocalContext.current
     val currentVersion = "2.0.0"
-    val repoUrl = "https://github.com/IWLED/Sanad"
+    val repoUrl = "https://github.com/DeloNest/Sanad"
 
     AlertDialog(
         onDismissRequest = onDismiss,

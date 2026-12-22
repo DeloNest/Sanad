@@ -46,7 +46,7 @@ def main() -> None:
                     ["powershell.exe", "-ExecutionPolicy", "Bypass", "-File", str(upd)]
                 )
             else:
-                webbrowser.open("https://github.com/IWLED/Sanad/releases/latest")
+                webbrowser.open("https://github.com/DeloNest/Sanad/releases/latest")
 
         def quit_app(icon: object, _item: object) -> None:
             proc.terminate()

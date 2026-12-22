@@ -15,7 +15,7 @@ Section: utils
 Priority: optional
 Architecture: all
 Depends: python3 (>= 3.12), openssl
-Maintainer: Sanad Project <iwled@users.noreply.github.com>
+Maintainer: Sanad Project <delonest@users.noreply.github.com>
 Description: Sanad Self-Hosted AI Personal Assistant (Core + PWA)
 EOF
 

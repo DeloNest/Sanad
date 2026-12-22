@@ -1,7 +1,7 @@
 ﻿# أداة التحديث الآمن التلقائي لنسخة سند على ويندوز (مع نسخ احتياطي وRollback تلقائي)
 $ErrorActionPreference = "Stop"
 
-$Repo = "IWLED/Sanad"
+$Repo = "DeloNest/Sanad"
 $InstallDir = "$env:LOCALAPPDATA\Sanad"
 $DataDir = "$InstallDir\data"
 $BackupDir = "$InstallDir\backups"

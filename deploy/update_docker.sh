@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# تحديث حاويات سند عبر Docker Compose (من ghcr.io/iwled/sanad-core:latest) مع نسخ احتياطي
+# تحديث حاويات سند عبر Docker Compose (من ghcr.io/delonest/sanad-core:latest) مع نسخ احتياطي
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
-echo "=== تحديث سند عبر Docker (ghcr.io/iwled/sanad-core:latest) ==="
+echo "=== تحديث سند عبر Docker (ghcr.io/delonest/sanad-core:latest) ==="
 docker compose pull
 docker compose up -d --remove-orphans
 

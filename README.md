@@ -1,11 +1,11 @@
 # 🤖 سند (Sanad) — السكرتير الشخصي الذكي (Personal AI Secretary)
 
-[![Release](https://img.shields.io/github/v/release/IWLED/Sanad?display_name=tag&include_prereleases&style=flat-square&color=2ea44f)](https://github.com/IWLED/Sanad/releases)
+[![Release](https://img.shields.io/github/v/release/DeloNest/Sanad?display_name=tag&include_prereleases&style=flat-square&color=2ea44f)](https://github.com/DeloNest/Sanad/releases)
 [![Android](https://img.shields.io/badge/Android-11%2B%20(API%2030%2B)-green?style=flat-square&logo=android)](https://developer.android.com)
 [![Python](https://img.shields.io/badge/Python-3.12-blue?style=flat-square&logo=python)](https://www.python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=flat-square&logo=fastapi)](https://fastapi.tiangolo.com)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker)](https://www.docker.com)
-[![Obtainium](https://img.shields.io/badge/Obtainium-Add%20to%20Obtainium-purple?style=flat-square&logo=android)](obtainium://app/https://github.com/IWLED/Sanad)
+[![Obtainium](https://img.shields.io/badge/Obtainium-Add%20to%20Obtainium-purple?style=flat-square&logo=android)](obtainium://app/https://github.com/DeloNest/Sanad)
 
 **سند** هو سكرتير ذكاء اصطناعي شخصي متكامل ومستضاف ذاتياً (Self-Hosted)، مصمم للعمل في خادمك المنزلي مع تطبيق أندرويد خاص مبني بلغة Kotlin وJetpack Compose. يقوم بجمع الإشعارات والرسائل والمكالمات الواردة بأمان، وتلخيصها وتصنيفها حسب الأولوية والعائلة، وصياغة الردود والمستندات ولا ينفّذ أي إجراء خارجي إلا بعد اعتمادك وموافقتك البشرية الصريحة (**Human-in-the-Loop**).
 
@@ -21,7 +21,7 @@
 2. افتح تطبيق Obtainium واضغط على **«Add App»** (إضافة تطبيق).
 3. ضع رابط المستودع في خانة الرابط:
    ```text
-   https://github.com/IWLED/Sanad
+   https://github.com/DeloNest/Sanad
    ```
 4. اضغط على **«Add»**؛ سيقوم Obtainium فوراً بجلب أحدث ملف `Sanad.apk` وتثبيته.
 5. سيتولى Obtainium إشعارك وتحديث التطبيق تلقائياً في الخلفية عند صدور أي إصدار جديد!

@@ -2,7 +2,7 @@
 # أداة التحديث الآمن لنسخة سند على خادم لينكس (مع نسخ احتياطي وRollback تلقائي)
 set -euo pipefail
 
-REPO="IWLED/Sanad"
+REPO="DeloNest/Sanad"
 INSTALL_DIR="/opt/sanad"
 DATA_DIR="/var/lib/sanad/data"
 BACKUP_DIR="/var/lib/sanad/backups"

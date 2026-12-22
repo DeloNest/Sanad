@@ -14,7 +14,7 @@ router = APIRouter(tags=["health"])
 
 
 APP_VERSION = "2.0.1"
-GITHUB_REPO = "IWLED/Sanad"
+GITHUB_REPO = "DeloNest/Sanad"
 
 
 @router.get("/healthz", status_code=status.HTTP_200_OK)

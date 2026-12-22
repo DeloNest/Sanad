@@ -2,7 +2,7 @@ name: sanad
 
 services:
   core:
-    image: ghcr.io/iwled/sanad-core:latest
+    image: ghcr.io/delonest/sanad-core:latest
     build:
       context: ..
       dockerfile: server/Dockerfile
