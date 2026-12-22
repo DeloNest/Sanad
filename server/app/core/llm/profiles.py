@@ -57,9 +57,31 @@ def _default_base_url() -> str:
     return os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 
 
+def _persistent_data_models_path() -> Path | None:
+    """تحديد مسار models.yaml داخل مجلد البيانات الدائم القابل للكتابة (مثل /data/models.yaml في Docker)."""
+    db_url = settings.database_url
+    if ":///" in db_url:
+        db_file = db_url.split(":///", 1)[1]
+        if db_file and db_file != ":memory:":
+            db_dir = Path(db_file).parent
+            if db_dir.is_dir() and os.access(db_dir, os.W_OK):
+                return db_dir / "models.yaml"
+    data_dir = Path("/data")
+    if data_dir.is_dir() and os.access(data_dir, os.W_OK):
+        return data_dir / "models.yaml"
+    return None
+
+
 def load_models_config(config_path: Path | str | None = None) -> ModelsConfig:
-    """قراءة وتحليل ملف config/models.yaml بدون عناوين IP محلية ثابتة."""
-    path = Path(config_path or settings.llm_profiles_file)
+    """قراءة وتحليل ملف models.yaml مع أولوية لمجلد البيانات الدائم (/data/models.yaml)."""
+    if config_path is not None:
+        path = Path(config_path)
+    else:
+        persistent = _persistent_data_models_path()
+        if persistent is not None and persistent.is_file():
+            path = persistent
+        else:
+            path = Path(settings.llm_profiles_file)
     if not path.is_file():
         default_url = _default_base_url()
         return ModelsConfig(
@@ -114,8 +136,20 @@ def load_models_config(config_path: Path | str | None = None) -> ModelsConfig:
 
 
 def save_models_config(config: ModelsConfig, config_path: Path | str | None = None) -> None:
-    """حفظ وتحديث ملف models.yaml بتنسيق سليم."""
-    path = Path(config_path or settings.llm_profiles_file)
+    """حفظ وتحديث ملف models.yaml في المسار الدائم القابل للكتابة (متوافق مع Docker read_only)."""
+    if config_path is not None:
+        path = Path(config_path)
+    else:
+        default_path = Path(settings.llm_profiles_file)
+        persistent = _persistent_data_models_path()
+        # في حاويات Docker ذات النظام للقراءة فقط (read_only: true) نكتب في /data/models.yaml الدائم
+        if persistent is not None and (
+            not default_path.parent.exists() or not os.access(default_path.parent, os.W_OK)
+        ):
+            path = persistent
+        else:
+            path = persistent or default_path
+
     path.parent.mkdir(parents=True, exist_ok=True)
     data = config.model_dump(exclude_none=True)
     with open(path, "w", encoding="utf-8") as f:
