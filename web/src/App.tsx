@@ -1358,7 +1358,13 @@ export function App() {
                 </div>
                 {pairingCode && (
                   <QrBox
-                    serverUrl={(publicUrl.trim() || setupStatus?.lan_url || window.location.origin).replace(/\/$/, '')}
+                    serverUrl={(
+                      publicUrl.trim() ||
+                      (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(window.location.origin)
+                        ? window.location.origin
+                        : setupStatus?.lan_url) ||
+                      window.location.origin
+                    ).replace(/\/$/, '')}
                     code={pairingCode}
                   />
                 )}

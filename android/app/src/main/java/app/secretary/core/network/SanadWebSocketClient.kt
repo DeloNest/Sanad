@@ -101,6 +101,7 @@ class SanadWebSocketClient(
     val serverUrl: String,
     initialToken: String,
     private val onTokenRefresh: (() -> String?)? = null,
+    private val onDeviceRevoked: (() -> Unit)? = null,
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .pingInterval(25, TimeUnit.SECONDS)
         .build()
@@ -162,7 +163,10 @@ class SanadWebSocketClient(
                 Log.w(TAG, "WebSocket closing code=$code reason=$reason")
                 _connectionStatus.value = ConnectionStatus.DISCONNECTED
                 stopPingTimer()
-                if (code == 1008) {
+                if (code == 4001 || reason.contains("revoked", ignoreCase = true)) {
+                    manualDisconnect = true
+                    onDeviceRevoked?.invoke()
+                } else if (code == 1008) {
                     refreshAndReconnect()
                 } else {
                     scheduleReconnect()
@@ -173,7 +177,10 @@ class SanadWebSocketClient(
                 Log.i(TAG, "WebSocket closed code=$code")
                 _connectionStatus.value = ConnectionStatus.DISCONNECTED
                 stopPingTimer()
-                if (code == 1008) {
+                if (code == 4001 || reason.contains("revoked", ignoreCase = true)) {
+                    manualDisconnect = true
+                    onDeviceRevoked?.invoke()
+                } else if (code == 1008) {
                     refreshAndReconnect()
                 } else {
                     scheduleReconnect()

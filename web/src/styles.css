@@ -45,7 +45,50 @@ body,
 code,
 pre,
 .font-mono {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace !important;
+  font-family: 'JetBrains Mono', 'Cairo', ui-monospace, SFMono-Regular, Consolas, monospace !important;
+}
+
+input::placeholder,
+textarea::placeholder {
+  font-family: 'Cairo', system-ui, sans-serif !important;
+  color: var(--s-muted);
+  opacity: 1;
+}
+
+input[type='checkbox'] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 40px;
+  height: 22px;
+  border-radius: 9999px;
+  background-color: var(--s-hover);
+  border: 1px solid var(--s-border-strong);
+  position: relative;
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease;
+  flex-shrink: 0;
+}
+
+input[type='checkbox']::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background-color: var(--s-secondary);
+  transition: transform 160ms ease, background-color 160ms ease;
+}
+
+input[type='checkbox']:checked {
+  background-color: var(--s-text);
+  border-color: var(--s-text);
+}
+
+input[type='checkbox']:checked::after {
+  transform: translateX(-18px);
+  background-color: var(--s-bg);
 }
 
 .hljs {

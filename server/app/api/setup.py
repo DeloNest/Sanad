@@ -132,8 +132,13 @@ async def get_setup_status(
             authenticated = False
 
     port = request.url.port or (443 if request.url.scheme == "https" else 8000)
-    lan_ip = _detect_lan_ip()
-    lan_url = f"http://{lan_ip}:{port}"
+    req_host = (request.headers.get("host") or "").strip()
+    if req_host and not req_host.startswith(("127.0.0.1", "localhost")):
+        scheme = request.headers.get("x-forwarded-proto") or request.url.scheme
+        lan_url = f"{scheme}://{req_host}"
+    else:
+        lan_ip = _detect_lan_ip()
+        lan_url = f"http://{lan_ip}:{port}"
     public_url = str(cfg.get("public_url") or "").strip()
 
     return {

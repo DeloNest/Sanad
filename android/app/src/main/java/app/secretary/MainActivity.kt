@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Image
@@ -27,6 +28,8 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
@@ -51,6 +54,7 @@ import app.secretary.outbox.OutboxSyncWorker
 import app.secretary.sensor.SmsSyncManager
 import app.secretary.ui.ChatScreen
 import app.secretary.ui.PoliciesScreen
+import app.secretary.ui.SettingsScreen
 import app.secretary.ui.theme.SanadTheme
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -69,6 +73,8 @@ class MainActivity : FragmentActivity() {
     private var activeWsClient by mutableStateOf<SanadWebSocketClient?>(null)
     private var execCommandsJob: Job? = null
     private var isNotificationAccessGranted by mutableStateOf(false)
+    private var isPairingBusy by mutableStateOf(false)
+    private var pairingErrorMsg by mutableStateOf<String?>(null)
 
     private val permissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -115,59 +121,80 @@ class MainActivity : FragmentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
-                        var showPoliciesScreen by remember { mutableStateOf(false) }
-                        var showServerDetailsDialog by remember { mutableStateOf(false) }
+                        var selectedTab by remember { mutableIntStateOf(0) }
                         val wsClient = activeWsClient
 
-                        if (showPoliciesScreen) {
-                            val serverUrl = SessionManager.getServerUrl(this)
-                            val token = SessionManager.getAccessToken(this) ?: ""
-                            PoliciesScreen(
-                                serverUrl = serverUrl,
-                                token = token,
-                                onBack = { showPoliciesScreen = false }
-                            )
-                        } else if (wsClient != null) {
-                            ChatScreen(
-                                wsClient = wsClient,
-                                onBack = {
-                                    showServerDetailsDialog = true
-                                },
-                                onOpenPolicies = {
-                                    showPoliciesScreen = true
-                                },
-                                onSyncAll = {
-                                    performFullSync()
-                                },
-                                isNotificationAccessGranted = isNotificationAccessGranted,
-                                onOpenNotificationSettings = {
-                                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                                }
-                            )
-
-                            if (showServerDetailsDialog) {
-                                ServerInfoDialog(
-                                    serverUrl = wsClient.serverUrl,
-                                    onDismiss = { showServerDetailsDialog = false },
-                                    onDisconnect = {
-                                        wsClient.disconnect()
-                                        execCommandsJob?.cancel()
-                                        activeWsClient = null
-                                        showServerDetailsDialog = false
-                                    },
-                                    onUnpair = {
-                                        wsClient.disconnect()
-                                        execCommandsJob?.cancel()
-                                        activeWsClient = null
-                                        SessionManager.clearSession(this)
-                                        showServerDetailsDialog = false
-                                        Toast.makeText(this, "تم إلغاء اقتران الجهاز بنجاح", Toast.LENGTH_SHORT).show()
+                        if (wsClient != null) {
+                            val connStatus by wsClient.connectionStatus.collectAsState()
+                            Scaffold(
+                                containerColor = MaterialTheme.colorScheme.background,
+                                bottomBar = {
+                                    NavigationBar(
+                                        containerColor = MaterialTheme.colorScheme.surface,
+                                        tonalElevation = 0.dp
+                                    ) {
+                                        NavigationBarItem(
+                                            selected = selectedTab == 0,
+                                            onClick = { selectedTab = 0 },
+                                            icon = { Icon(Icons.Default.ChatBubbleOutline, contentDescription = "المحادثة") },
+                                            label = { Text("المحادثة") }
+                                        )
+                                        NavigationBarItem(
+                                            selected = selectedTab == 1,
+                                            onClick = { selectedTab = 1 },
+                                            icon = { Icon(Icons.Default.Shield, contentDescription = "التطبيقات") },
+                                            label = { Text("التطبيقات") }
+                                        )
+                                        NavigationBarItem(
+                                            selected = selectedTab == 2,
+                                            onClick = { selectedTab = 2 },
+                                            icon = { Icon(Icons.Default.Settings, contentDescription = "الإعدادات") },
+                                            label = { Text("الإعدادات") }
+                                        )
                                     }
-                                )
+                                }
+                            ) { innerPadding ->
+                                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                                    when (selectedTab) {
+                                        0 -> ChatScreen(
+                                            wsClient = wsClient,
+                                            onBack = { selectedTab = 2 },
+                                            onOpenPolicies = { selectedTab = 1 },
+                                            onSyncAll = { performFullSync() },
+                                            isNotificationAccessGranted = isNotificationAccessGranted,
+                                            onOpenNotificationSettings = {
+                                                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                            }
+                                        )
+                                        1 -> PoliciesScreen(
+                                            serverUrl = SessionManager.getServerUrl(this@MainActivity),
+                                            token = wsClient.token,
+                                            onBack = { selectedTab = 0 }
+                                        )
+                                        2 -> SettingsScreen(
+                                            serverUrl = wsClient.serverUrl,
+                                            connectionStatus = connStatus,
+                                            isNotificationAccessGranted = isNotificationAccessGranted,
+                                            onOpenNotificationSettings = {
+                                                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                            },
+                                            onSyncAll = { performFullSync() },
+                                            onUnpair = {
+                                                wsClient.disconnect()
+                                                execCommandsJob?.cancel()
+                                                activeWsClient = null
+                                                SessionManager.clearSession(this@MainActivity)
+                                                Toast.makeText(this@MainActivity, "تم فك ارتباط الجهاز", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         } else {
                             PairingScreen(
                                 savedServerUrl = SessionManager.getServerUrl(this),
+                                isBusy = isPairingBusy,
+                                errorMessage = pairingErrorMsg,
                                 onPair = { serverUrl, code ->
                                     performPairing(serverUrl, code)
                                 },
@@ -234,7 +261,14 @@ class MainActivity : FragmentActivity() {
         val wsClient = SanadWebSocketClient(
             serverUrl = serverUrl.trimEnd('/'),
             initialToken = token,
-            onTokenRefresh = { app.secretary.core.network.TokenRefreshHelper.refreshAccessTokenBlocking(applicationContext) }
+            onTokenRefresh = { app.secretary.core.network.TokenRefreshHelper.refreshAccessTokenBlocking(applicationContext) },
+            onDeviceRevoked = {
+                runOnUiThread {
+                    SessionManager.clearSession(this)
+                    activeWsClient = null
+                    Toast.makeText(this, "تم إلغاء صلاحية هذا الجهاز من الخادم", Toast.LENGTH_LONG).show()
+                }
+            }
         )
         wsClient.connect()
         activeWsClient = wsClient
@@ -245,36 +279,54 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun performPairing(serverUrl: String, code: String) {
+        if (isPairingBusy) return
+        val cleanUrl = serverUrl.trim().trimEnd('/')
+        val cleanCode = code.trim().uppercase()
+        if (cleanUrl.isBlank() || cleanCode.isBlank()) {
+            pairingErrorMsg = "يرجى التأكد من عنوان الخادم ورمز الاقتران"
+            return
+        }
+        isPairingBusy = true
+        pairingErrorMsg = null
         lifecycleScope.launch {
             val pairingClient = PairingClient(
-                serverBaseUrl = serverUrl.trimEnd('/'),
+                serverBaseUrl = cleanUrl,
                 keystoreManager = keystoreManager
             )
 
-            val result = pairingClient.pair(code = code.trim())
+            val result = pairingClient.pair(code = cleanCode)
+            isPairingBusy = false
             result.onSuccess { session ->
-                Toast.makeText(this@MainActivity, "تم الاقتران بنجاح!", Toast.LENGTH_SHORT).show()
+                pairingErrorMsg = null
+                Toast.makeText(this@MainActivity, "تم الاقتران وحفظ الجلسة بنجاح", Toast.LENGTH_SHORT).show()
                 SessionManager.saveSession(
                     this@MainActivity,
-                    serverUrl = serverUrl.trimEnd('/'),
+                    serverUrl = cleanUrl,
                     deviceId = session.deviceId,
                     accessToken = session.accessToken,
                     refreshToken = session.refreshToken
                 )
 
-                // بدء مزامنة الأحداث والرسائل وجهات الاتصال فوراً
                 performFullSync()
 
                 val wsClient = SanadWebSocketClient(
-                    serverUrl = serverUrl.trimEnd('/'),
+                    serverUrl = cleanUrl,
                     initialToken = session.accessToken,
-                    onTokenRefresh = { app.secretary.core.network.TokenRefreshHelper.refreshAccessTokenBlocking(applicationContext) }
+                    onTokenRefresh = { app.secretary.core.network.TokenRefreshHelper.refreshAccessTokenBlocking(applicationContext) },
+                    onDeviceRevoked = {
+                        runOnUiThread {
+                            SessionManager.clearSession(this@MainActivity)
+                            activeWsClient = null
+                            Toast.makeText(this@MainActivity, "تم إلغاء صلاحية هذا الجهاز من الخادم", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 )
                 wsClient.connect()
                 activeWsClient = wsClient
                 listenForExecCommands(wsClient)
             }.onFailure { error ->
-                Toast.makeText(this@MainActivity, "فشل الاقتران: ${error.message}", Toast.LENGTH_LONG).show()
+                pairingErrorMsg = "تعذر الاتصال بالخادم ($cleanUrl): ${error.message}"
+                Toast.makeText(this@MainActivity, pairingErrorMsg, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -343,6 +395,8 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun PairingScreen(
     savedServerUrl: String,
+    isBusy: Boolean = false,
+    errorMessage: String? = null,
     onPair: (serverUrl: String, code: String) -> Unit,
     onOpenSpikes: () -> Unit
 ) {
@@ -471,10 +525,32 @@ fun PairingScreen(
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(24.dp))
+
+            if (isBusy) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            if (!errorMessage.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer
+                ) {
+                    Text(
+                        text = errorMessage,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
 
             // زر مسح الباركود بالكاميرا (الأساسي والموصى به)
             Button(
+                enabled = !isBusy,
                 onClick = {
                     if (gmsScanner != null) {
                         try {

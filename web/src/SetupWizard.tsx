@@ -53,9 +53,15 @@ export function SetupWizard({
   const [publicUrl, setPublicUrl] = useState(initialStatus.public_url || '');
   const [assistantStyle, setAssistantStyle] = useState('');
 
-  // Step 4: Pair Phone (QR)
+  // Step 4: Pair Phone (QR) — prefer publicUrl, then real browser origin (avoids Docker 172.x IP), then lan_url
   const [pairingCode, setPairingCode] = useState<string | null>(null);
-  const effectiveServerUrl = (publicUrl.trim() || initialStatus.lan_url || window.location.origin).replace(/\/$/, '');
+  const browserOrigin = window.location.origin;
+  const isBrowserLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(browserOrigin);
+  const effectiveServerUrl = (
+    publicUrl.trim() ||
+    (!isBrowserLocal ? browserOrigin : initialStatus.lan_url) ||
+    browserOrigin
+  ).replace(/\/$/, '');
 
   useEffect(() => {
     if (step === 4 && !pairingCode) {
