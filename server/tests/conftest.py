@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 
 from app.config import settings
-from app.db.base import Base, engine
+from app.db.base import Base, _migrate_conversations, engine
 
 # ضمان وجود مجلد تصدير قابل للكتابة أثناء بيئة الاختبار والـ CI
 test_exports_dir = Path(tempfile.gettempdir()) / "sanad_test_exports"
@@ -41,6 +41,7 @@ async def setup_test_db() -> AsyncGenerator[None, None]:
         for statement in CREATE_FTS5_SQL.strip().split(";"):
             if statement.strip():
                 await conn.execute(text(statement.strip()))
+        await _migrate_conversations(conn)
         # ضمان عدم تسرب حالة زر الإيقاف الطارئ من اختبار R-17 إلى الاختبارات التالية
         await conn.execute(text("DELETE FROM settings WHERE key = 'agent_emergency_killed'"))
     yield

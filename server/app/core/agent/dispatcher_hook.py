@@ -67,6 +67,12 @@ async def _handle_user_message(device_id: str, payload: dict[str, Any]) -> None:
             prefix = "\n\n".join(attach_notes)
             full_message = f"{prefix}\n\nطلب المستخدم: {text}" if text else prefix
 
+    conversation_id = str(payload.get("conversation_id") or "").strip() or None
+    if not conversation_id:
+        import uuid as _uuid
+
+        conversation_id = f"conv_{_uuid.uuid4().hex[:16]}"
+
     idem_key = f"chat:{device_id}:{client_msg_id}" if client_msg_id else None
     task_row, is_new = await task_queue.enqueue(
         device_id=device_id,
@@ -74,6 +80,7 @@ async def _handle_user_message(device_id: str, payload: dict[str, Any]) -> None:
         payload={
             "user_message": full_message,
             "has_attachments": has_attachments,
+            "conversation_id": conversation_id,
         },
         idempotency_key=idem_key,
     )
@@ -87,6 +94,8 @@ async def _handle_user_message(device_id: str, payload: dict[str, Any]) -> None:
                 "task_id": task_row.id,
                 "status": task_row.status,
                 "deduplicated": not is_new,
+                "conversation_id": conversation_id,
+                "client_msg_id": client_msg_id,
             },
         ),
     )

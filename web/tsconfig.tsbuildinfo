@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/messagecontent.tsx","./src/qrbox.tsx","./src/setupwizard.tsx","./src/api.ts","./src/main.tsx"],"version":"5.9.3"}
+{"root":["./src/app.tsx","./src/conversationspanel.tsx","./src/messagecontent.tsx","./src/qrbox.tsx","./src/setupwizard.tsx","./src/api.ts","./src/main.tsx"],"version":"5.9.3"}

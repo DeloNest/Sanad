@@ -100,6 +100,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        app.secretary.core.network.ConversationStore.init(this)
 
         try {
             // جدولة المزامنة الدورية لصندوق الوارد
@@ -147,6 +148,14 @@ class MainActivity : FragmentActivity() {
                             val drawerState = rememberDrawerState(DrawerValue.Closed)
                             val uiScope = rememberCoroutineScope()
                             val imeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+                            val convRepo = remember(wsClient) {
+                                app.secretary.core.network.ConversationRepository(wsClient.serverUrl) { wsClient.token }
+                            }
+                            val openConversation: (String?) -> Unit = { id ->
+                                app.secretary.core.network.ConversationStore.setActive(this@MainActivity, id)
+                                selectedTab = 0
+                                uiScope.launch { drawerState.close() }
+                            }
 
                             ModalNavigationDrawer(
                                 drawerState = drawerState,
@@ -185,10 +194,7 @@ class MainActivity : FragmentActivity() {
                                                     )
                                                 }
                                                 Surface(
-                                                    onClick = {
-                                                        selectedTab = 0
-                                                        uiScope.launch { drawerState.close() }
-                                                    },
+                                                    onClick = { openConversation(null) },
                                                     shape = CircleShape,
                                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                                     modifier = Modifier.size(36.dp)
@@ -199,16 +205,13 @@ class MainActivity : FragmentActivity() {
                                                 }
                                             }
 
-                                            NavigationDrawerItem(
-                                                label = { Text("المحادثة") },
-                                                selected = selectedTab == 0,
-                                                onClick = {
-                                                    selectedTab = 0
-                                                    uiScope.launch { drawerState.close() }
-                                                },
-                                                icon = { Icon(Icons.Default.ChatBubbleOutline, contentDescription = null) },
-                                                shape = RoundedCornerShape(16.dp)
+                                            app.secretary.ui.ConversationsDrawerSection(
+                                                repo = convRepo,
+                                                onOpen = openConversation,
+                                                modifier = Modifier.weight(1f)
                                             )
+
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                             NavigationDrawerItem(
                                                 label = { Text("التطبيقات والإشعارات") },
                                                 selected = selectedTab == 1,
@@ -220,9 +223,6 @@ class MainActivity : FragmentActivity() {
                                                 shape = RoundedCornerShape(16.dp)
                                             )
 
-                                            Spacer(Modifier.weight(1f))
-
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                             NavigationDrawerItem(
                                                 label = { Text("الإعدادات والخادم") },
                                                 selected = selectedTab == 2,

@@ -50,6 +50,8 @@ import androidx.fragment.app.FragmentActivity
 import app.secretary.R
 import app.secretary.core.audio.AudioRecordManager
 import app.secretary.core.network.ConnectionStatus
+import app.secretary.core.network.ConversationRepository
+import app.secretary.core.network.ConversationStore
 import app.secretary.core.network.FileUploadManager
 import app.secretary.core.network.SanadWebSocketClient
 import app.secretary.core.network.ServerWsEvent
@@ -102,8 +104,33 @@ fun ChatScreen(
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val connectionStatus by wsClient.connectionStatus.collectAsState()
+    val activeConvId by ConversationStore.activeId.collectAsState()
+    val convRepo = remember(wsClient) { ConversationRepository(wsClient.serverUrl) { wsClient.token } }
     var inputText by remember { mutableStateOf("") }
     val chatItems = remember { mutableStateListOf<ChatItem>() }
+    var isLoadingHistory by remember { mutableStateOf(false) }
+    var agentStageText by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(activeConvId, wsClient) {
+        agentStageText = null
+        if (activeConvId == null) {
+            chatItems.clear()
+            return@LaunchedEffect
+        }
+        isLoadingHistory = true
+        convRepo.messages(activeConvId!!).onSuccess { stored ->
+            chatItems.clear()
+            stored.forEach { m ->
+                when (m.role) {
+                    "user" -> chatItems.add(ChatItem.UserMessage(m.id, m.content, ""))
+                    else -> chatItems.add(ChatItem.AssistantMessage(m.id, m.content, ""))
+                }
+            }
+        }.onFailure { err ->
+            Toast.makeText(context, err.message ?: "تعذر تحميل المحادثة", Toast.LENGTH_SHORT).show()
+        }
+        isLoadingHistory = false
+    }
 
     var pendingAttachment by remember { mutableStateOf<UploadedFileMeta?>(null) }
     var isUploadingFile by remember { mutableStateOf(false) }
@@ -153,27 +180,50 @@ fun ChatScreen(
     LaunchedEffect(wsClient) {
         wsClient.events.collectLatest { event ->
             when (event) {
-                is ServerWsEvent.AssistantMessage -> {
-                    chatItems.add(
-                        ChatItem.AssistantMessage(
-                            id = System.currentTimeMillis().toString(),
-                            text = event.text,
-                            ts = "الآن"
-                        )
-                    )
-                    val fileRegex = Regex("""/v1/files/(fil_[a-f0-9]+|file_[a-f0-9]+)/download""")
-                    val match = fileRegex.find(event.text)
-                    if (match != null) {
-                        val fileId = match.groupValues[1]
-                        val filename = when {
-                            event.text.contains(".docx") -> "$fileId.docx"
-                            event.text.contains(".xlsx") -> "$fileId.xlsx"
-                            event.text.contains(".pptx") -> "$fileId.pptx"
-                            event.text.contains(".pdf") -> "$fileId.pdf"
-                            else -> "$fileId.bin"
-                        }
-                        chatItems.add(ChatItem.FileAttachment(fileId, filename, 0L, "application/octet-stream"))
+                is ServerWsEvent.MessageAck -> {
+                    val cid = event.conversationId
+                    if (!cid.isNullOrBlank() && ConversationStore.activeId.value == null) {
+                        ConversationStore.setActive(context, cid)
                     }
+                    ConversationStore.bump()
+                }
+                is ServerWsEvent.AgentStatus -> {
+                    agentStageText = when (event.stage) {
+                        "thinking" -> "جاري التفكير..."
+                        "tool_call" -> if (!event.tool.isNullOrBlank()) "جاري تنفيذ: ${event.tool}..." else "جاري تنفيذ أداة..."
+                        "done" -> null
+                        else -> null
+                    }
+                }
+                is ServerWsEvent.AssistantMessage -> {
+                    agentStageText = null
+                    val currentCid = ConversationStore.activeId.value
+                    if (event.conversationId != null && currentCid == null) {
+                        ConversationStore.setActive(context, event.conversationId)
+                    }
+                    if (event.conversationId == null || currentCid == null || event.conversationId == currentCid) {
+                        chatItems.add(
+                            ChatItem.AssistantMessage(
+                                id = event.messageId ?: System.currentTimeMillis().toString(),
+                                text = event.text,
+                                ts = "الآن"
+                            )
+                        )
+                        val fileRegex = Regex("""/v1/files/(fil_[a-f0-9]+|file_[a-f0-9]+)/download""")
+                        val match = fileRegex.find(event.text)
+                        if (match != null) {
+                            val fileId = match.groupValues[1]
+                            val filename = when {
+                                event.text.contains(".docx") -> "$fileId.docx"
+                                event.text.contains(".xlsx") -> "$fileId.xlsx"
+                                event.text.contains(".pptx") -> "$fileId.pptx"
+                                event.text.contains(".pdf") -> "$fileId.pdf"
+                                else -> "$fileId.bin"
+                            }
+                            chatItems.add(ChatItem.FileAttachment(fileId, filename, 0L, "application/octet-stream"))
+                        }
+                    }
+                    ConversationStore.bump()
                 }
                 is ServerWsEvent.ActionRequest -> {
                     chatItems.add(ChatItem.HitlAction(request = event))
@@ -245,7 +295,16 @@ fun ChatScreen(
             else -> text
         }
         chatItems.add(ChatItem.UserMessage(System.currentTimeMillis().toString(), displayText, "الآن"))
-        wsClient.sendUserMessage(text, attachments = attachmentsList)
+        agentStageText = "جاري الإرسال..."
+        val sent = wsClient.sendUserMessage(
+            text = text,
+            attachments = attachmentsList,
+            conversationId = ConversationStore.activeId.value
+        )
+        if (!sent) {
+            agentStageText = null
+            Toast.makeText(context, "غير متصل بالخادم حالياً، جاري إعادة المحاولة...", Toast.LENGTH_SHORT).show()
+        }
         inputText = ""
         pendingAttachment = null
     }
@@ -364,7 +423,16 @@ fun ChatScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (chatItems.isEmpty()) {
+            if (isLoadingHistory) {
+                item {
+                    Box(
+                        modifier = Modifier.fillParentMaxHeight(0.6f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                    }
+                }
+            } else if (chatItems.isEmpty()) {
                 item {
                     Box(
                         modifier = Modifier
@@ -511,6 +579,21 @@ fun ChatScreen(
                         )
                     }
                 }
+            }
+        }
+
+        AnimatedVisibility(visible = agentStageText != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                Text(
+                    text = agentStageText ?: "",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 

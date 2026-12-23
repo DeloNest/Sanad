@@ -62,6 +62,7 @@ class AgentRunner:
         task_id: str | None = None,
         has_attachments: bool = False,
         sensitivity_max: str = "normal",
+        conversation_id: str | None = None,
     ) -> str:
         """تشغيل دورة الوكيل الكاملة مع البث اللحظي والالتزام بالحدود القصوى R-18 و R-17."""
         if await is_kill_switch_active(session):
@@ -94,6 +95,13 @@ class AgentRunner:
             trigger_event_id=trigger_event_id,
             needs_memory_search=routing.needs_memory_search,
             extra_history=history_messages,
+            conversation_id=None if trigger_event_id else conversation_id,
+        )
+
+        from app.core.agent.conversations import ensure_conversation, touch_conversation
+
+        conv_id = await ensure_conversation(
+            session, conversation_id, user_message, system_initiated=bool(trigger_event_id)
         )
 
         # حفظ رسالة المستخدم بمعرف UUID فريد (بلا تصادم ميلي ثانية)
@@ -103,6 +111,7 @@ class AgentRunner:
             source="text",
             content=user_message,
             created_at=datetime.now(UTC).isoformat(),
+            conversation_id=conv_id,
         )
         session.add(user_chat)
         await session.commit()
@@ -297,8 +306,10 @@ class AgentRunner:
                     source="text",
                     content=final_text,
                     created_at=datetime.now(UTC).isoformat(),
+                    conversation_id=conv_id,
                 )
                 session.add(assistant_chat)
+                await touch_conversation(session, conv_id)
 
                 await connection_manager.enqueue_and_send(
                     session=session,
@@ -306,6 +317,7 @@ class AgentRunner:
                     msg_type="assistant_message",
                     payload={
                         "task_id": effective_task_id,
+                        "conversation_id": conv_id,
                         "message_id": msg_id,
                         "text": final_text,
                         "tts_ok": True,
@@ -332,6 +344,7 @@ class AgentRunner:
                 source="text",
                 content=fallback_msg,
                 created_at=datetime.now(UTC).isoformat(),
+                conversation_id=conv_id,
             )
         )
         await connection_manager.enqueue_and_send(
@@ -340,6 +353,7 @@ class AgentRunner:
             msg_type="assistant_message",
             payload={
                 "task_id": effective_task_id,
+                "conversation_id": conv_id,
                 "message_id": msg_id,
                 "text": fallback_msg,
                 "tts_ok": True,
@@ -362,6 +376,7 @@ class AgentRunner:
                     task_id=task_row.id,
                     has_attachments=bool(payload.get("has_attachments", False)),
                     sensitivity_max=payload.get("sensitivity_max", "normal"),
+                    conversation_id=payload.get("conversation_id"),
                 )
                 return {
                     "reply": reply,

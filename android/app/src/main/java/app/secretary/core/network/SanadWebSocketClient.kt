@@ -58,7 +58,9 @@ data class ActionPreview(
 sealed interface ServerWsEvent {
     data class Welcome(val missedCount: Int) : ServerWsEvent
     data class Pong(val serverTime: String) : ServerWsEvent
-    data class AssistantMessage(val text: String, val ttsOk: Boolean) : ServerWsEvent
+    data class AssistantMessage(val text: String, val ttsOk: Boolean, val conversationId: String? = null, val messageId: String? = null) : ServerWsEvent
+    data class MessageAck(val conversationId: String?, val clientMsgId: String?, val taskId: String?) : ServerWsEvent
+    data class AgentStatus(val stage: String, val tool: String?) : ServerWsEvent
     data class ActionRequest(
         val actionId: String,
         val version: Int,
@@ -267,18 +269,20 @@ class SanadWebSocketClient(
     fun sendUserMessage(
         text: String,
         clientMsgId: String = UUID.randomUUID().toString(),
-        attachments: List<JSONObject> = emptyList()
-    ) {
+        attachments: List<JSONObject> = emptyList(),
+        conversationId: String? = null
+    ): Boolean {
         val payload = JSONObject().apply {
             put("client_msg_id", clientMsgId)
             put("text", text)
+            if (!conversationId.isNullOrBlank()) put("conversation_id", conversationId)
             if (attachments.isNotEmpty()) {
                 val arr = JSONArray()
                 attachments.forEach { arr.put(it) }
                 put("attachments", arr)
             }
         }
-        sendEnvelope("user_message", payload)
+        return sendEnvelope("user_message", payload)
     }
 
     fun sendActionDecision(
@@ -328,7 +332,7 @@ class SanadWebSocketClient(
         sendEnvelope("ack", payload)
     }
 
-    private fun sendEnvelope(type: String, payload: JSONObject) {
+    private fun sendEnvelope(type: String, payload: JSONObject): Boolean {
         val envelope = JSONObject().apply {
             put("v", 1)
             put("type", type)
@@ -336,7 +340,7 @@ class SanadWebSocketClient(
             put("ts", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date()))
             put("payload", payload)
         }
-        webSocket?.send(envelope.toString())
+        return webSocket?.send(envelope.toString()) ?: false
     }
 
     private fun handleIncomingMessage(json: JSONObject) {
@@ -364,7 +368,31 @@ class SanadWebSocketClient(
                 "assistant_message" -> {
                     val text = payload.optString("text")
                     val ttsOk = payload.optBoolean("tts_ok", true)
-                    _events.emit(ServerWsEvent.AssistantMessage(text, ttsOk))
+                    _events.emit(
+                        ServerWsEvent.AssistantMessage(
+                            text,
+                            ttsOk,
+                            payload.optString("conversation_id").ifBlank { null },
+                            payload.optString("message_id").ifBlank { null }
+                        )
+                    )
+                }
+                "message_ack" -> {
+                    _events.emit(
+                        ServerWsEvent.MessageAck(
+                            payload.optString("conversation_id").ifBlank { null },
+                            payload.optString("client_msg_id").ifBlank { null },
+                            payload.optString("task_id").ifBlank { null }
+                        )
+                    )
+                }
+                "agent_status" -> {
+                    _events.emit(
+                        ServerWsEvent.AgentStatus(
+                            payload.optString("stage"),
+                            payload.optString("tool").ifBlank { null }
+                        )
+                    )
                 }
                 "action_request" -> {
                     val actionId = payload.getString("action_id")

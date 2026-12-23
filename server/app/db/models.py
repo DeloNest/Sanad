@@ -242,6 +242,22 @@ class ChatMessage(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     attachments_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(String, nullable=False)
+    conversation_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+
+
+class Conversation(Base):
+    """Conversation sessions (title, category, pin, archive)."""
+
+    __tablename__ = "conversations"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    title: Mapped[str] = mapped_column(String, nullable=False, default="محادثة جديدة")
+    category: Mapped[str | None] = mapped_column(String, nullable=True)
+    pinned: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    archived: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    title_auto: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_at: Mapped[str] = mapped_column(String, nullable=False)
+    updated_at: Mapped[str] = mapped_column(String, nullable=False, index=True)
 
 
 class OutboundMessage(Base):

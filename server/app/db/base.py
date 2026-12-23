@@ -131,6 +131,61 @@ async def init_db(target_engine: AsyncEngine | None = None) -> None:
         await conn.run_sync(Base.metadata.create_all)
         for stmt in FTS5_INIT_STATEMENTS:
             await conn.execute(text(stmt.strip()))
+        await _migrate_conversations(conn)
+
+
+async def _migrate_conversations(conn: Any) -> None:
+    """Additive migration: chat_messages.conversation_id + move legacy messages into one session."""
+    if conn.dialect.name != "sqlite":
+        return
+    cols = await conn.execute(text("PRAGMA table_info(chat_messages)"))
+    names = {row[1] for row in cols.fetchall()}
+    if "conversation_id" not in names:
+        _backup_sqlite_file()
+        await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN conversation_id VARCHAR"))
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_chat_messages_conversation_id "
+                "ON chat_messages (conversation_id)"
+            )
+        )
+    orphan = await conn.execute(
+        text(
+            "SELECT MIN(created_at), MAX(created_at), COUNT(*) FROM chat_messages WHERE conversation_id IS NULL"
+        )
+    )
+    first, last, count = orphan.fetchone()
+    if count:
+        conv_id = "conv_legacy"
+        await conn.execute(
+            text(
+                "INSERT OR IGNORE INTO conversations "
+                "(id, title, category, pinned, archived, title_auto, created_at, updated_at) "
+                "VALUES (:id, :title, NULL, 0, 0, 0, :c, :u)"
+            ),
+            {"id": conv_id, "title": "المحادثات السابقة", "c": first, "u": last},
+        )
+        await conn.execute(
+            text("UPDATE chat_messages SET conversation_id = :id WHERE conversation_id IS NULL"),
+            {"id": conv_id},
+        )
+
+
+def _backup_sqlite_file() -> None:
+    """Copy the SQLite file before a schema change (never deletes data)."""
+    try:
+        import shutil
+        from datetime import UTC, datetime
+
+        url = settings.database_url
+        if ":memory:" in url or "sqlite" not in url:
+            return
+        db_path = Path(url.split("///", 1)[-1])
+        if db_path.exists():
+            stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+            shutil.copy2(db_path, db_path.with_name(f"{db_path.name}.bak-{stamp}"))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, loginPasskey } from './api';
+import ConversationsPanel from './ConversationsPanel';
 import { MessageContent } from './MessageContent';
 import { QrBox } from './QrBox';
 import { SetupStatus, SetupWizard } from './SetupWizard';
@@ -253,6 +254,10 @@ export function App() {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
+  const [activeConv, setActiveConv] = useState<string | null>(null);
+  const [convRefresh, setConvRefresh] = useState(0);
+  const [convCount, setConvCount] = useState(0);
+  const [convLoading, setConvLoading] = useState(false);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [editDrafts, setEditDrafts] = useState<Record<string, string>>({});
   const [agentTasks, setAgentTasks] = useState<AgentTaskItem[]>([]);
@@ -323,7 +328,7 @@ export function App() {
     if (authState !== 'ready') return;
     try {
       const [h, a, t, sk, fl, us, m, ints, mems, devs, ks, br, brAudit, prof] = await Promise.all([
-        apiFetch<ChatMsg[]>('/v1/workspace/chat/history'),
+        apiFetch<any[]>('/v1/conversations'),
         apiFetch<ApprovalItem[]>('/v1/workspace/approvals'),
         apiFetch<{ agent_tasks: AgentTaskItem[]; scheduled_jobs: ScheduledJobItem[] }>('/v1/workspace/tasks'),
         apiFetch<SkillItem[]>('/v1/workspace/skills'),
@@ -338,7 +343,7 @@ export function App() {
         apiFetch<any[]>('/v1/browser/audit'),
         apiFetch<{ username: string; display_name: string; version: string }>('/v1/admin/profile'),
       ]);
-      setMessages(h);
+      setConvCount(h.length);
       setApprovals(a);
       setAgentTasks(t.agent_tasks || []);
       setScheduledJobs(t.scheduled_jobs || []);
@@ -396,10 +401,12 @@ export function App() {
     setChatBusy(true);
     setMessages((prev) => [...prev, { id: `u_${Date.now()}`, role: 'user', content: text, created_at: new Date().toISOString() }]);
     try {
-      const resp = await apiFetch<{ reply: string }>('/v1/web/chat', {
+      const resp = await apiFetch<{ reply: string; conversation_id?: string }>('/v1/web/chat', {
         method: 'POST',
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({ message: text, conversation_id: activeConv }),
       });
+      if (resp.conversation_id && resp.conversation_id !== activeConv) setActiveConv(resp.conversation_id);
+      setConvRefresh((n) => n + 1);
       setMessages((prev) => [...prev, { id: `a_${Date.now()}`, role: 'assistant', content: resp.reply, created_at: new Date().toISOString() }]);
       loadAll();
     } catch (e: any) {
@@ -410,6 +417,23 @@ export function App() {
       ]);
     } finally {
       setChatBusy(false);
+    }
+  }
+
+  async function openConversation(id: string | null) {
+    setActiveConv(id);
+    if (!id) {
+      setMessages([]);
+      return;
+    }
+    setConvLoading(true);
+    try {
+      const rows = await apiFetch<ChatMsg[]>(`/v1/conversations/${id}/messages`);
+      setMessages(rows);
+    } catch (e: any) {
+      setMessages([{ id: `e_${Date.now()}`, role: 'system', content: `تعذر فتح المحادثة: ${e.message || ''}`, created_at: new Date().toISOString(), error: true }]);
+    } finally {
+      setConvLoading(false);
     }
   }
 
@@ -603,7 +627,7 @@ export function App() {
 
   const mainNav: Array<{ id: SectionId; label: string; icon: string; count?: number }> = [
     { id: 'home', label: 'الرئيسية', icon: 'home' },
-    { id: 'chat', label: 'المحادثات', icon: 'chat', count: messages.length || undefined },
+    { id: 'chat', label: 'المحادثات', icon: 'chat', count: convCount || undefined },
     { id: 'approvals', label: 'الموافقات', icon: 'check', count: pendingApprovals.length || undefined },
     { id: 'tasks', label: 'المهام', icon: 'tasks', count: scheduledJobs.length || undefined },
     { id: 'files', label: 'الملفات', icon: 'files', count: files.length || undefined },
@@ -828,10 +852,14 @@ export function App() {
 
         {/* CHAT */}
         {section === 'chat' && (
+          <div className="flex-1 flex overflow-hidden">
+          <ConversationsPanel activeId={activeConv} refreshKey={convRefresh} onSelect={openConversation} />
           <div className="flex-1 flex flex-col overflow-hidden">
             <div className="flex-1 overflow-y-auto px-6 py-8">
               <div className="max-w-[740px] mx-auto space-y-6">
-                {messages.length === 0 ? (
+                {convLoading ? (
+                  <div className="py-24 text-center text-sm" style={{ color: 'var(--s-secondary)' }}>جاري فتح المحادثة…</div>
+                ) : messages.length === 0 ? (
                   <div className="py-24 text-center space-y-2">
                     <h1 className="text-xl font-semibold">بماذا أساعدك اليوم؟</h1>
                     <p className="text-sm" style={{ color: 'var(--s-secondary)' }}>اكتب طلبك بالأسفل وسأبدأ فوراً.</p>
@@ -875,6 +903,7 @@ export function App() {
                 </button>
               </div>
             </div>
+          </div>
           </div>
         )}
 

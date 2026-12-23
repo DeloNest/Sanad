@@ -71,6 +71,7 @@ class WebChatRequest(BaseModel):
     """طلب محادثة من لوحة الويب."""
 
     message: str
+    conversation_id: str | None = None
 
 
 class WebChatResponse(BaseModel):
@@ -79,6 +80,7 @@ class WebChatResponse(BaseModel):
     reply: str
     model_used: str
     latency_ms: int
+    conversation_id: str | None = None
 
 
 @lru_cache
@@ -316,15 +318,20 @@ async def web_chat(
         import time
 
         t0 = time.perf_counter()
+        import uuid as _uuid
+
+        conv_id = (req.conversation_id or "").strip() or f"conv_{_uuid.uuid4().hex[:16]}"
         reply = await agent_runner.run(
             device_id=actor,
             user_message=msg,
             session=session,
+            conversation_id=conv_id,
         )
         return WebChatResponse(
             reply=reply,
             model_used="agent",
             latency_ms=int((time.perf_counter() - t0) * 1000),
+            conversation_id=conv_id,
         )
     except Exception as e:
         raise HTTPException(

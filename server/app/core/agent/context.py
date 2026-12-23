@@ -37,6 +37,7 @@ async def assemble_agent_context(
     trigger_event_id: str | None = None,
     needs_memory_search: bool = True,
     extra_history: list[dict[str, str]] | None = None,
+    conversation_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """تجميع سياق الوكيل بدقة وسرعة مع تطهير المحتوى غير الموثوق وترتيب السجل الصحيح."""
     now_str = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -101,9 +102,16 @@ async def assemble_agent_context(
             return messages
 
     # جلب آخر 6 رسائل من سجل المحادثة (توضع قبل رسالة المستخدم الحالية)
-    stmt_history = select(ChatMessage).order_by(ChatMessage.created_at.desc()).limit(6)
-    res_history = await session.execute(stmt_history)
-    history = list(reversed(res_history.scalars().all()))
+    history: list[ChatMessage] = []
+    if conversation_id:
+        stmt_history = (
+            select(ChatMessage)
+            .where(ChatMessage.conversation_id == conversation_id)
+            .order_by(ChatMessage.created_at.desc())
+            .limit(10)
+        )
+        res_history = await session.execute(stmt_history)
+        history = list(reversed(res_history.scalars().all()))
 
     for msg in history:
         messages.append({"role": msg.role, "content": msg.content})

@@ -12,6 +12,7 @@ from app.api.briefings import router as briefings_router
 from app.api.browser import router as browser_router
 from app.api.channels import router as channels_router
 from app.api.contacts import router as contacts_router
+from app.api.conversations import router as conversations_router
 from app.api.files import router as files_router
 from app.api.health import router as health_router
 from app.api.ingest import router as ingest_router
@@ -147,6 +148,7 @@ def create_app() -> FastAPI:
     app.include_router(policies_router)
     app.include_router(security_router)
     app.include_router(workspace_router)
+    app.include_router(conversations_router)
     app.include_router(browser_router)
     app.include_router(channels_router)
     app.include_router(integrations_router)
