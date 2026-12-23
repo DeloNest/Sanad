@@ -4,7 +4,7 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
-import app.secretary.core.network.SanadWebSocketClient
+import app.secretary.core.network.SanadConnectionHub
 import app.secretary.core.network.ServerWsEvent
 import app.secretary.core.network.SessionManager
 import app.secretary.core.network.TokenRefreshHelper
@@ -28,7 +28,7 @@ import java.util.TimeZone
 class NotificationCollectorService : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var bgWsClient: SanadWebSocketClient? = null
+    private var bgCollectJob: kotlinx.coroutines.Job? = null
     private val directHttpClient by lazy { TokenRefreshHelper.createAuthenticatedClient(applicationContext) }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -58,18 +58,9 @@ class NotificationCollectorService : NotificationListenerService() {
     }
 
     private fun startBackgroundExecChannel() {
-        val serverUrl = SessionManager.getServerUrl(applicationContext).trimEnd('/')
-        val token = SessionManager.getAccessToken(applicationContext)
-        if (serverUrl.isBlank() || token.isNullOrBlank()) return
-        bgWsClient?.disconnect()
-        val client = SanadWebSocketClient(
-            serverUrl = serverUrl,
-            initialToken = token,
-            onTokenRefresh = { TokenRefreshHelper.refreshAccessTokenBlocking(applicationContext) }
-        )
-        bgWsClient = client
-        client.connect()
-        serviceScope.launch {
+        val client = SanadConnectionHub.getOrConnect(applicationContext) ?: return
+        bgCollectJob?.cancel()
+        bgCollectJob = serviceScope.launch {
             client.events.collect { event ->
                 if (event is ServerWsEvent.ExecCommand) {
                     if (event.kind == "send_notification_reply" || event.kind == "propose_reply" || event.kind == "send_reply") {
@@ -90,8 +81,8 @@ class NotificationCollectorService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
-        bgWsClient?.disconnect()
-        bgWsClient = null
+        bgCollectJob?.cancel()
+        bgCollectJob = null
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {

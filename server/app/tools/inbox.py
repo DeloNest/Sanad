@@ -237,6 +237,12 @@ class ReadDocumentTool(BaseTool):
 
         def _extract_file_text(file_path: str, max_chars: int) -> str:
             ext = os.path.splitext(file_path)[1].lower()
+            if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic"):
+                size_kb = round(os.path.getsize(file_path) / 1024, 1)
+                return (
+                    f"[صورة مرفقة: {os.path.basename(file_path)} ({ext.lstrip('.').upper()}, {size_kb} KB) — "
+                    "النموذج النصي الحالي لا يستطيع قراءة محتوى الصور مباشرة دون نموذج رؤية Vision مفعّل]"
+                )
             if ext == ".docx":
                 from docx import Document
 

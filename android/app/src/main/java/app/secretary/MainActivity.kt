@@ -14,11 +14,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.ContentPaste
@@ -36,8 +41,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -46,9 +53,12 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import app.secretary.contacts.ContactsSyncManager
 import app.secretary.core.network.PairingClient
+import app.secretary.core.network.SanadConnectionHub
 import app.secretary.core.network.SanadWebSocketClient
 import app.secretary.core.network.ServerWsEvent
 import app.secretary.core.network.SessionManager
+import app.secretary.core.update.AppUpdateInfo
+import app.secretary.core.update.AppUpdater
 import app.secretary.gateway.RemoteInputGateway
 import app.secretary.outbox.OutboxSyncWorker
 import app.secretary.sensor.SmsSyncManager
@@ -109,9 +119,17 @@ class MainActivity : FragmentActivity() {
         } catch (_: Throwable) {}
 
         setContent {
-            // طلب الصلاحيات بأمان بعد اكتمال تهيئة واجهة المستخدم
+            var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+            var updateDownloadPct by remember { mutableStateOf<Int?>(null) }
+
+            // طلب الصلاحيات وفحص التحديث التلقائي المدمج بصمت عند فتح التطبيق
             LaunchedEffect(Unit) {
                 requestAppPermissions()
+                AppUpdater.checkForUpdate(this@MainActivity).onSuccess { info ->
+                    if (info.updateAvailable) {
+                        availableUpdate = info
+                    }
+                }
             }
 
             // توحيد نسق الواجهة RTL باللغة العربية لكامل التطبيق
@@ -126,67 +144,194 @@ class MainActivity : FragmentActivity() {
 
                         if (wsClient != null) {
                             val connStatus by wsClient.connectionStatus.collectAsState()
-                            Scaffold(
-                                containerColor = MaterialTheme.colorScheme.background,
-                                bottomBar = {
-                                    NavigationBar(
-                                        containerColor = MaterialTheme.colorScheme.surface,
-                                        tonalElevation = 0.dp
+                            val drawerState = rememberDrawerState(DrawerValue.Closed)
+                            val uiScope = rememberCoroutineScope()
+                            val imeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+
+                            ModalNavigationDrawer(
+                                drawerState = drawerState,
+                                drawerContent = {
+                                    ModalDrawerSheet(
+                                        drawerContainerColor = MaterialTheme.colorScheme.surface,
+                                        drawerContentColor = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.width(290.dp)
                                     ) {
-                                        NavigationBarItem(
-                                            selected = selectedTab == 0,
-                                            onClick = { selectedTab = 0 },
-                                            icon = { Icon(Icons.Default.ChatBubbleOutline, contentDescription = "المحادثة") },
-                                            label = { Text("المحادثة") }
-                                        )
-                                        NavigationBarItem(
-                                            selected = selectedTab == 1,
-                                            onClick = { selectedTab = 1 },
-                                            icon = { Icon(Icons.Default.Shield, contentDescription = "التطبيقات") },
-                                            label = { Text("التطبيقات") }
-                                        )
-                                        NavigationBarItem(
-                                            selected = selectedTab == 2,
-                                            onClick = { selectedTab = 2 },
-                                            icon = { Icon(Icons.Default.Settings, contentDescription = "الإعدادات") },
-                                            label = { Text("الإعدادات") }
-                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .statusBarsPadding()
+                                                .navigationBarsPadding()
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Image(
+                                                        painter = painterResource(id = R.mipmap.ic_launcher),
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
+                                                    )
+                                                    Text(
+                                                        text = "سند",
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                Surface(
+                                                    onClick = {
+                                                        selectedTab = 0
+                                                        uiScope.launch { drawerState.close() }
+                                                    },
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(Icons.Default.Add, contentDescription = "محادثة جديدة", modifier = Modifier.size(18.dp))
+                                                    }
+                                                }
+                                            }
+
+                                            NavigationDrawerItem(
+                                                label = { Text("المحادثة") },
+                                                selected = selectedTab == 0,
+                                                onClick = {
+                                                    selectedTab = 0
+                                                    uiScope.launch { drawerState.close() }
+                                                },
+                                                icon = { Icon(Icons.Default.ChatBubbleOutline, contentDescription = null) },
+                                                shape = RoundedCornerShape(16.dp)
+                                            )
+                                            NavigationDrawerItem(
+                                                label = { Text("التطبيقات والإشعارات") },
+                                                selected = selectedTab == 1,
+                                                onClick = {
+                                                    selectedTab = 1
+                                                    uiScope.launch { drawerState.close() }
+                                                },
+                                                icon = { Icon(Icons.Default.Shield, contentDescription = null) },
+                                                shape = RoundedCornerShape(16.dp)
+                                            )
+
+                                            Spacer(Modifier.weight(1f))
+
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            NavigationDrawerItem(
+                                                label = { Text("الإعدادات والخادم") },
+                                                selected = selectedTab == 2,
+                                                onClick = {
+                                                    selectedTab = 2
+                                                    uiScope.launch { drawerState.close() }
+                                                },
+                                                icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                                                shape = RoundedCornerShape(16.dp)
+                                            )
+                                        }
                                     }
                                 }
-                            ) { innerPadding ->
-                                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                                    when (selectedTab) {
-                                        0 -> ChatScreen(
-                                            wsClient = wsClient,
-                                            onBack = { selectedTab = 2 },
-                                            onOpenPolicies = { selectedTab = 1 },
-                                            onSyncAll = { performFullSync() },
-                                            isNotificationAccessGranted = isNotificationAccessGranted,
-                                            onOpenNotificationSettings = {
-                                                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.background)
+                                        .navigationBarsPadding()
+                                        .imePadding()
+                                ) {
+                                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                        when (selectedTab) {
+                                            0 -> ChatScreen(
+                                                wsClient = wsClient,
+                                                onOpenDrawer = { uiScope.launch { drawerState.open() } },
+                                                onSyncAll = { performFullSync() },
+                                                isNotificationAccessGranted = isNotificationAccessGranted,
+                                                onOpenNotificationSettings = {
+                                                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                                }
+                                            )
+                                            1 -> PoliciesScreen(
+                                                serverUrl = SessionManager.getServerUrl(this@MainActivity),
+                                                token = wsClient.token,
+                                                onBack = { selectedTab = 0 }
+                                            )
+                                            2 -> SettingsScreen(
+                                                serverUrl = wsClient.serverUrl,
+                                                connectionStatus = connStatus,
+                                                isNotificationAccessGranted = isNotificationAccessGranted,
+                                                onOpenNotificationSettings = {
+                                                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                                },
+                                                onSyncAll = { performFullSync() },
+                                                onUnpair = {
+                                                    execCommandsJob?.cancel()
+                                                    SanadConnectionHub.disconnectAndClear(this@MainActivity)
+                                                    activeWsClient = null
+                                                    Toast.makeText(this@MainActivity, "تم فك ارتباط الجهاز", Toast.LENGTH_SHORT).show()
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    // شريط تنقل سفلي عائم (مثل Cue بهوية Obsidian) يختفي تلقائياً عند ظهور الكيبورد
+                                    if (!imeVisible) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 24.dp, vertical = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(32.dp),
+                                                color = MaterialTheme.colorScheme.surface,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    listOf(
+                                                        Triple(0, Icons.Default.ChatBubbleOutline, "المحادثة"),
+                                                        Triple(1, Icons.Default.Shield, "التطبيقات"),
+                                                        Triple(2, Icons.Default.Settings, "الإعدادات")
+                                                    ).forEach { (idx, icon, desc) ->
+                                                        val active = selectedTab == idx
+                                                        Surface(
+                                                            onClick = { selectedTab = idx },
+                                                            shape = RoundedCornerShape(24.dp),
+                                                            color = if (active) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = icon,
+                                                                    contentDescription = desc,
+                                                                    tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    modifier = Modifier.size(20.dp)
+                                                                )
+                                                                if (active) {
+                                                                    Text(
+                                                                        text = desc,
+                                                                        style = MaterialTheme.typography.labelMedium,
+                                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                        fontWeight = FontWeight.SemiBold
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
-                                        )
-                                        1 -> PoliciesScreen(
-                                            serverUrl = SessionManager.getServerUrl(this@MainActivity),
-                                            token = wsClient.token,
-                                            onBack = { selectedTab = 0 }
-                                        )
-                                        2 -> SettingsScreen(
-                                            serverUrl = wsClient.serverUrl,
-                                            connectionStatus = connStatus,
-                                            isNotificationAccessGranted = isNotificationAccessGranted,
-                                            onOpenNotificationSettings = {
-                                                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                                            },
-                                            onSyncAll = { performFullSync() },
-                                            onUnpair = {
-                                                wsClient.disconnect()
-                                                execCommandsJob?.cancel()
-                                                activeWsClient = null
-                                                SessionManager.clearSession(this@MainActivity)
-                                                Toast.makeText(this@MainActivity, "تم فك ارتباط الجهاز", Toast.LENGTH_SHORT).show()
-                                            }
-                                        )
+                                        }
                                     }
                                 }
                             }
@@ -200,6 +345,58 @@ class MainActivity : FragmentActivity() {
                                 },
                                 onOpenSpikes = {
                                     startActivity(Intent(this, SpikeActivity::class.java))
+                                }
+                            )
+                        }
+
+                        // نافذة التحديث التلقائي المدمج داخل التطبيق عند توفر إصدار أحدث
+                        val upd = availableUpdate
+                        if (upd != null && !upd.apkDownloadUrl.isNullOrBlank()) {
+                            val updScope = rememberCoroutineScope()
+                            AlertDialog(
+                                onDismissRequest = { if (updateDownloadPct == null) availableUpdate = null },
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                title = { Text("يتوفر تحديث جديد (v${upd.latestVersion})") },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(
+                                            text = if (updateDownloadPct != null) {
+                                                "جاري تنزيل التحديث... ${updateDownloadPct}%"
+                                            } else {
+                                                "إصدارك الحالي v${upd.currentVersion}. يمكنك التحديث الآن مباشرة بضغطة واحدة."
+                                            }
+                                        )
+                                        if (updateDownloadPct != null) {
+                                            LinearProgressIndicator(
+                                                progress = { (updateDownloadPct ?: 0) / 100f },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+                                },
+                                confirmButton = {
+                                    Button(
+                                        enabled = updateDownloadPct == null,
+                                        onClick = {
+                                            updateDownloadPct = 0
+                                            updScope.launch {
+                                                val res = AppUpdater.downloadAndInstall(this@MainActivity, upd.apkDownloadUrl) { pct ->
+                                                    updateDownloadPct = pct
+                                                }
+                                                updateDownloadPct = null
+                                                res.onSuccess {
+                                                    availableUpdate = null
+                                                }.onFailure { err ->
+                                                    Toast.makeText(this@MainActivity, err.message ?: "تعذر التحديث", Toast.LENGTH_LONG).show()
+                                                }
+                                            }
+                                        }
+                                    ) { Text("تحديث الآن") }
+                                },
+                                dismissButton = {
+                                    if (updateDownloadPct == null) {
+                                        TextButton(onClick = { availableUpdate = null }) { Text("لاحقاً") }
+                                    }
                                 }
                             )
                         }
@@ -254,27 +451,17 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun connectWithSavedSession() {
-        val serverUrl = SessionManager.getServerUrl(this)
-        val token = SessionManager.getAccessToken(this)
-        if (token == null || serverUrl.isBlank()) return
-
-        val wsClient = SanadWebSocketClient(
-            serverUrl = serverUrl.trimEnd('/'),
-            initialToken = token,
-            onTokenRefresh = { app.secretary.core.network.TokenRefreshHelper.refreshAccessTokenBlocking(applicationContext) },
+        val wsClient = SanadConnectionHub.getOrConnect(
+            context = this,
             onDeviceRevoked = {
                 runOnUiThread {
-                    SessionManager.clearSession(this)
                     activeWsClient = null
                     Toast.makeText(this, "تم إلغاء صلاحية هذا الجهاز من الخادم", Toast.LENGTH_LONG).show()
                 }
             }
-        )
-        wsClient.connect()
+        ) ?: return
         activeWsClient = wsClient
         listenForExecCommands(wsClient)
-
-        // مزامنة مبدئية عند استئناف الجلسة
         performFullSync()
     }
 
@@ -309,21 +496,19 @@ class MainActivity : FragmentActivity() {
 
                 performFullSync()
 
-                val wsClient = SanadWebSocketClient(
-                    serverUrl = cleanUrl,
-                    initialToken = session.accessToken,
-                    onTokenRefresh = { app.secretary.core.network.TokenRefreshHelper.refreshAccessTokenBlocking(applicationContext) },
+                val wsClient = SanadConnectionHub.getOrConnect(
+                    context = this@MainActivity,
                     onDeviceRevoked = {
                         runOnUiThread {
-                            SessionManager.clearSession(this@MainActivity)
                             activeWsClient = null
                             Toast.makeText(this@MainActivity, "تم إلغاء صلاحية هذا الجهاز من الخادم", Toast.LENGTH_LONG).show()
                         }
                     }
                 )
-                wsClient.connect()
-                activeWsClient = wsClient
-                listenForExecCommands(wsClient)
+                if (wsClient != null) {
+                    activeWsClient = wsClient
+                    listenForExecCommands(wsClient)
+                }
             }.onFailure { error ->
                 pairingErrorMsg = "تعذر الاتصال بالخادم ($cleanUrl): ${error.message}"
                 Toast.makeText(this@MainActivity, pairingErrorMsg, Toast.LENGTH_LONG).show()
@@ -383,7 +568,7 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         execCommandsJob?.cancel()
-        activeWsClient?.disconnect()
+        // نبقي الاتصال الحي في SanadConnectionHub يعمل للخدمة الخلفية حتى بعد إغلاق الواجهة
     }
 }
 

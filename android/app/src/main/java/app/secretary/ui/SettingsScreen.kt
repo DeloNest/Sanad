@@ -26,9 +26,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.secretary.core.network.ConnectionStatus
+import app.secretary.core.update.AppUpdateInfo
+import app.secretary.core.update.AppUpdater
 import app.secretary.ui.theme.StatusCritical
 import app.secretary.ui.theme.StatusSuccess
 import app.secretary.ui.theme.StatusWarning
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
@@ -41,12 +44,18 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showUnpairConfirm by remember { mutableStateOf(false) }
+    val currentVersion = remember { AppUpdater.getCurrentVersion(context) }
+    var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf<Int?>(null) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -150,35 +159,78 @@ fun SettingsScreen(
             }
         }
 
-        // التحديث عبر Obtainium
+        // التحديث التلقائي المدمج داخل التطبيق (بدون الحاجة لـ Obtainium)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            Row(
-                modifier = Modifier.padding(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("التحديث التلقائي (Obtainium)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("الإصدار الحالي v2.3.0", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                OutlinedButton(
-                    onClick = {
-                        val repoUrl = "https://github.com/DeloNest/Sanad"
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("obtainium://add/$repoUrl")))
-                        } catch (_: Exception) {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$repoUrl/releases/latest")))
-                        }
-                    },
-                    shape = RoundedCornerShape(50)
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("تحديث")
+                    Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("التحديث التلقائي المباشر", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        val sub = when {
+                            downloadProgress != null -> "جاري تنزيل التحديث... ${downloadProgress}%"
+                            updateInfo?.updateAvailable == true -> "يتوفر إصدار جديد v${updateInfo?.latestVersion}"
+                            updateInfo != null -> "أنت على أحدث إصدار (v$currentVersion)"
+                            else -> "الإصدار الحالي v$currentVersion"
+                        }
+                        Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (updateInfo?.updateAvailable == true && !updateInfo?.apkDownloadUrl.isNullOrBlank()) {
+                        Button(
+                            enabled = downloadProgress == null,
+                            onClick = {
+                                val url = updateInfo?.apkDownloadUrl ?: return@Button
+                                downloadProgress = 0
+                                scope.launch {
+                                    val res = AppUpdater.downloadAndInstall(context, url) { pct ->
+                                        downloadProgress = pct
+                                    }
+                                    downloadProgress = null
+                                    res.onFailure { err ->
+                                        Toast.makeText(context, err.message ?: "تعذر التحديث", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text("تحديث الآن")
+                        }
+                    } else {
+                        OutlinedButton(
+                            enabled = !checkingUpdate && downloadProgress == null,
+                            onClick = {
+                                checkingUpdate = true
+                                scope.launch {
+                                    val res = AppUpdater.checkForUpdate(context)
+                                    checkingUpdate = false
+                                    res.onSuccess { info ->
+                                        updateInfo = info
+                                        if (!info.updateAvailable) {
+                                            Toast.makeText(context, "التطبيق محدّث على آخر إصدار", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, "تعذر فحص التحديثات: ${err.message}", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(if (checkingUpdate) "جاري الفحص..." else "فحص")
+                        }
+                    }
+                }
+                if (downloadProgress != null) {
+                    LinearProgressIndicator(
+                        progress = { (downloadProgress ?: 0) / 100f },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }

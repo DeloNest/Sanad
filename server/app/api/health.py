@@ -13,7 +13,7 @@ from app.db.base import get_db_session
 router = APIRouter(tags=["health"])
 
 
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.5.0"
 GITHUB_REPO = "DeloNest/Sanad"
 
 
