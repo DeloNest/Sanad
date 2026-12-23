@@ -70,8 +70,8 @@ jobs:
           ZIPALIGN=$(find "$ANDROID_HOME/build-tools" -name zipalign | sort -V | tail -n 1)
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           "$ZIPALIGN" -v -p 4 "$APK_IN" app-aligned.apk
-          "$APKSIGNER" sign --ks release.jks --ks-pass "pass:$PASS" --ks-key-alias "$ALIAS" --key-pass "pass:$KPASS" --out app-signed.apk app-aligned.apk
-          "$APKSIGNER" verify app-signed.apk
+          "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks release.jks --ks-pass "pass:$PASS" --ks-key-alias "$ALIAS" --key-pass "pass:$KPASS" --out app-signed.apk app-aligned.apk
+          "$APKSIGNER" verify --verbose app-signed.apk
 
       - name: Package Single APK, Linux .deb, and Docker Deployment Bundle
         id: prep
