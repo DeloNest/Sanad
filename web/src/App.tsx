@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, loginPasskey } from './api';
 import ConversationsPanel from './ConversationsPanel';
 import { MessageContent } from './MessageContent';
+import { DesktopWindowBar, ProviderBrandIcon, ProviderCards } from './ProviderCards';
 import { QrBox } from './QrBox';
 import { SetupStatus, SetupWizard } from './SetupWizard';
 
@@ -579,47 +580,55 @@ export function App() {
 
   if (authState === 'setup' && setupStatus) {
     return (
-      <SetupWizard
-        initialStatus={setupStatus}
-        onFinished={() => {
-          setAuthState('ready');
-          checkAuth();
-        }}
-      />
+      <div className="h-full flex flex-col" style={{ background: 'var(--s-bg)' }}>
+        {isDesktopApp && <DesktopWindowBar />}
+        <div className="flex-1 min-h-0 overflow-hidden">
+          <SetupWizard
+            initialStatus={setupStatus}
+            onFinished={() => {
+              setAuthState('ready');
+              checkAuth();
+            }}
+          />
+        </div>
+      </div>
     );
   }
 
   if (authState !== 'ready') {
     return (
-      <div className="h-full flex items-center justify-center p-6" style={{ background: 'var(--s-bg)' }}>
-        <div className="s-canvas p-8 max-w-sm w-full space-y-5">
-          <div className="space-y-1 text-center">
-            <h1 className="text-lg font-semibold">تسجيل الدخول</h1>
-            <p className="text-xs" style={{ color: 'var(--s-secondary)' }}>أدخل بيانات المدير أو استخدم مفتاح المرور</p>
+      <div className="h-full flex flex-col" style={{ background: 'var(--s-bg)' }}>
+        {isDesktopApp && <DesktopWindowBar />}
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="s-canvas p-8 max-w-sm w-full space-y-5">
+            <div className="space-y-1 text-center">
+              <h1 className="text-lg font-semibold">تسجيل الدخول</h1>
+              <p className="text-xs" style={{ color: 'var(--s-secondary)' }}>أدخل بيانات المدير أو استخدم مفتاح المرور</p>
+            </div>
+            {authErr && <div className="text-xs px-3 py-2 rounded-xl" style={{ background: 'var(--s-danger-bg)', color: 'var(--s-danger)' }}>{authErr}</div>}
+            <div className="space-y-3">
+              <input
+                value={loginUser}
+                onChange={(e) => setLoginUser(e.target.value)}
+                placeholder="اسم المستخدم"
+                dir="ltr"
+                className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
+              />
+              <input
+                type="password"
+                value={loginPass}
+                onChange={(e) => setLoginPass(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handlePasswordLogin(); }}
+                placeholder="كلمة المرور"
+                dir="ltr"
+                className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
+              />
+              <button onClick={handlePasswordLogin} className="w-full py-2.5 text-sm s-btn-primary">دخول</button>
+            </div>
+            {setupStatus?.has_passkeys && (
+              <button onClick={handlePasskey} className="w-full py-2.5 text-xs s-btn-ghost">دخول عبر Passkey</button>
+            )}
           </div>
-          {authErr && <div className="text-xs px-3 py-2 rounded-xl" style={{ background: 'var(--s-danger-bg)', color: 'var(--s-danger)' }}>{authErr}</div>}
-          <div className="space-y-3">
-            <input
-              value={loginUser}
-              onChange={(e) => setLoginUser(e.target.value)}
-              placeholder="اسم المستخدم"
-              dir="ltr"
-              className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
-            />
-            <input
-              type="password"
-              value={loginPass}
-              onChange={(e) => setLoginPass(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') handlePasswordLogin(); }}
-              placeholder="كلمة المرور"
-              dir="ltr"
-              className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
-            />
-            <button onClick={handlePasswordLogin} className="w-full py-2.5 text-sm s-btn-primary">دخول</button>
-          </div>
-          {setupStatus?.has_passkeys && (
-            <button onClick={handlePasskey} className="w-full py-2.5 text-xs s-btn-ghost">دخول عبر Passkey</button>
-          )}
         </div>
       </div>
     );
@@ -745,37 +754,7 @@ export function App() {
       {/* INSET ROUNDED MAIN CANVAS */}
       <main className="flex-1 s-canvas flex flex-col overflow-hidden min-w-0 relative">
         {/* Frameless Windows Desktop In-App Window Controls (Far-left in RTL, Far-right in LTR) */}
-        {isDesktopApp && (
-          <div className="pywebview-drag-region h-9 shrink-0 flex items-center justify-end px-3 gap-1 select-none">
-            <button
-              onClick={() => window.pywebview?.api?.minimize?.()}
-              title="تصغير"
-              aria-label="تصغير"
-              className="w-8 h-7 rounded-lg flex items-center justify-center s-row"
-              style={{ color: 'var(--s-secondary)' }}
-            >
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><line x1="2" y1="6" x2="10" y2="6" /></svg>
-            </button>
-            <button
-              onClick={() => window.pywebview?.api?.toggle_maximize?.()}
-              title="تكبير / استعادة"
-              aria-label="تكبير"
-              className="w-8 h-7 rounded-lg flex items-center justify-center s-row"
-              style={{ color: 'var(--s-secondary)' }}
-            >
-              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="8" height="8" rx="1.5" /></svg>
-            </button>
-            <button
-              onClick={() => window.pywebview?.api?.close?.()}
-              title="إغلاق"
-              aria-label="إغلاق"
-              className="w-8 h-7 rounded-lg flex items-center justify-center transition-colors hover:bg-red-500/20 hover:text-red-400"
-              style={{ color: 'var(--s-secondary)' }}
-            >
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" /><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" /></svg>
-            </button>
-          </div>
-        )}
+        {isDesktopApp && <DesktopWindowBar />}
         {/* HOME */}
         {section === 'home' && (
           <div className="flex-1 overflow-y-auto p-8">
@@ -1210,9 +1189,10 @@ export function App() {
                           setFormBaseUrl(p.base_url);
                           setFormModel(p.models[0]);
                         }}
-                        className={`px-3.5 py-1.5 text-xs ${formProvider === p.id ? 's-btn-primary' : 's-btn-ghost'}`}
+                        className={`px-3.5 py-2 text-xs flex items-center gap-2 ${formProvider === p.id ? 's-btn-primary' : 's-btn-ghost'}`}
                       >
-                        {p.name}
+                        <ProviderBrandIcon id={p.id} size={15} />
+                        <span>{p.name}</span>
                       </button>
                     ))}
                   </div>
@@ -1229,30 +1209,12 @@ export function App() {
                 </div>
               )}
 
-              <div className="s-card p-4 space-y-1">
-                {configuredModels.map(({ profile, index, entry }) => {
-                  const key = `${entry.base_url}::${entry.model}`;
-                  const st = modelHealth[key];
-                  return (
-                    <div key={`${key}_${index}`} className="s-row px-4 py-3 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2.5">
-                          <span className="w-2 h-2 rounded-full" style={{ background: st ? (st.ok ? 'var(--s-success)' : 'var(--s-danger)') : 'var(--s-muted)' }} />
-                          <span className="text-sm font-medium">{entry.model}</span>
-                          <span className="text-xs px-2 py-0.5 rounded-full" style={{ background: 'var(--s-canvas)', color: 'var(--s-secondary)' }}>{profile}</span>
-                        </div>
-                        <div className="text-xs mt-1 font-mono truncate" dir="ltr" style={{ color: 'var(--s-muted)' }}>{entry.base_url}</div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button onClick={() => testEntry(entry)} className="px-3.5 py-1.5 text-xs s-btn-ghost">
-                          {st?.testing ? 'جاري الفحص...' : st ? (st.ok ? `يعمل · ${st.latency_ms}ms` : 'إعادة الفحص') : 'فحص'}
-                        </button>
-                        <button onClick={() => removeModel(profile, index)} className="px-3 py-1.5 text-xs s-btn-danger">حذف</button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <ProviderCards
+                models={configuredModels}
+                health={modelHealth}
+                onTest={(entry) => testEntry(entry as any)}
+                onRemove={removeModel}
+              />
             </div>
           </div>
         )}

@@ -247,9 +247,25 @@ async def update_web_models(
     actor: str = Depends(require_web_auth),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    """تحديث ملف models.yaml وتطبيق الإعدادات على السكرتير فوراً."""
+    """تحديث ملف models.yaml وتطبيق الإعدادات على السكرتير فوراً مع حفظ المفاتيح القائمة."""
     try:
+        old_config = load_models_config()
+        old_keys: dict[str, str] = {}
+        for prof in old_config.profiles.values():
+            for e in prof.chain:
+                if e.api_key and not e.api_key.startswith("***"):
+                    old_keys[e.base_url.strip().rstrip("/")] = e.api_key
+
         new_config = ModelsConfig.model_validate({"profiles": req.profiles, "policy": req.policy})
+        for prof in new_config.profiles.values():
+            for e in prof.chain:
+                bu = e.base_url.strip().rstrip("/")
+                if bu == "https://api.deepseek.com":
+                    bu = "https://api.deepseek.com/v1"
+                e.base_url = bu
+                if (not e.api_key or e.api_key.startswith("***") or e.api_key.startswith("•••")) and bu in old_keys:
+                    e.api_key = old_keys[bu]
+
         save_models_config(new_config)
 
         from app.core.agent.loop import agent_runner
