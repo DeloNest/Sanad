@@ -1,19 +1,24 @@
 """نقاط فحص الحياة والجاهزية للنظام (Liveness & Readiness Probes)."""
 
+import subprocess
+import sys
+import tempfile
 from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.security import require_web_auth
 from app.db.base import get_db_session
 
 router = APIRouter(tags=["health"])
 
 
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.7.0"
 GITHUB_REPO = "DeloNest/Sanad"
 
 
@@ -46,6 +51,9 @@ async def check_for_updates() -> dict[str, object]:
                 "current_version": APP_VERSION,
                 "latest_version": latest_tag,
                 "update_available": bool(latest_tag and latest_tag != APP_VERSION),
+                "platform": sys.platform,
+                "can_direct_update": sys.platform == "win32",
+                "release_notes": str(data.get("body") or "")[:600],
                 "release_url": data.get("html_url", f"https://github.com/{GITHUB_REPO}/releases"),
                 "assets": [
                     {"name": a.get("name"), "download_url": a.get("browser_download_url")}
@@ -56,8 +64,62 @@ async def check_for_updates() -> dict[str, object]:
         return {
             "current_version": APP_VERSION,
             "update_available": False,
+            "platform": sys.platform,
+            "can_direct_update": sys.platform == "win32",
             "error": str(e),
         }
+
+
+@router.post("/v1/system/update-windows")
+async def apply_windows_update(
+    variant: str = "desktop",
+    _actor: str = Depends(require_web_auth),
+) -> dict[str, object]:
+    """تنزيل وتشغيل مثبّت التحديث مباشرة على نظام ويندوز."""
+    if sys.platform != "win32":
+        raise HTTPException(
+            status_code=400, detail="التحديث المباشر متاح لنسخة ويندوز فقط؛ استخدم Docker أو .deb."
+        )
+
+    info = await check_for_updates()
+    assets = info.get("assets") or []
+    prefix = "SanadDesktopSetup-" if variant == "desktop" else "SanadServerSetup-"
+    target_url = ""
+    target_name = ""
+    for a in assets:
+        if isinstance(a, dict) and str(a.get("name", "")).startswith(prefix):
+            target_url = str(a.get("download_url", ""))
+            target_name = str(a.get("name", ""))
+            break
+
+    if not target_url:
+        raise HTTPException(
+            status_code=404, detail=f"لم يتم العثور على ملف التحديث ({prefix}*.exe) في آخر إصدار."
+        )
+
+    dest = Path(tempfile.gettempdir()) / target_name
+    async with (
+        httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client,
+        client.stream("GET", target_url) as resp,
+    ):
+        if resp.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"فشل تنزيل التحديث ({resp.status_code})")
+        with dest.open("wb") as f:
+            async for chunk in resp.aiter_bytes(chunk_size=65536):
+                f.write(chunk)
+
+    subprocess.Popen(
+        [str(dest), "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"],
+        creationflags=getattr(subprocess, "DETACHED_PROCESS", 0)
+        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        close_fds=True,
+    )
+    return {
+        "status": "launching",
+        "version": info.get("latest_version"),
+        "installer": target_name,
+        "message": "تم تنزيل التحديث وبدأ التثبيت التلقائي الآن.",
+    }
 
 
 @router.get("/readyz")

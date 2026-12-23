@@ -67,6 +67,39 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onBackground
         )
 
+        // بطاقة قفل التطبيق بالبصمة
+        val bioPrefs = remember { context.getSharedPreferences("sanad_security_prefs", android.content.Context.MODE_PRIVATE) }
+        var bioEnabled by remember { mutableStateOf(bioPrefs.getBoolean("biometric_lock", false)) }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("قفل التطبيق بالبصمة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "تأمين الدخول السريع بالبصمة أو الوجه عند فتح سند",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = bioEnabled,
+                    onCheckedChange = { checked ->
+                        bioEnabled = checked
+                        bioPrefs.edit().putBoolean("biometric_lock", checked).apply()
+                        Toast.makeText(context, if (checked) "تم تفعيل القفل بالبصمة" else "تم إيقاف القفل بالبصمة", Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+        }
+
         // بطاقة حالة الاتصال بالخادم
         Surface(
             modifier = Modifier.fillMaxWidth(),

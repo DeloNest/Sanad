@@ -287,15 +287,30 @@ async def test_web_model(
     req: TestModelRequest,
     _actor: str = Depends(require_web_auth),
 ) -> dict[str, Any]:
-    """فحص استجابة وسرعة نموذج الذكاء الاصطناعي المحدد مع حماية SSRF."""
-    ok_url, reason = validate_outbound_url(req.base_url, allow_local_llm=True)
+    """فحص استجابة وسرعة نموذج الذكاء الاصطناعي المحدد مع حماية SSRF واسترجاع المفتاح المحفوظ."""
+    base_url = req.base_url.strip().rstrip("/")
+    if base_url == "https://api.deepseek.com":
+        base_url = "https://api.deepseek.com/v1"
+
+    ok_url, reason = validate_outbound_url(base_url, allow_local_llm=True)
     if not ok_url:
         raise HTTPException(status_code=400, detail=reason)
 
+    effective_key = (req.api_key or "").strip()
+    if not effective_key or effective_key.startswith("***") or effective_key.startswith("•••"):
+        cfg = load_models_config()
+        for prof in cfg.profiles.values():
+            for entry in prof.chain:
+                if entry.base_url.strip().rstrip("/") == base_url and entry.api_key:
+                    effective_key = entry.api_key
+                    break
+            if effective_key and not effective_key.startswith("***"):
+                break
+
     result = await test_model_connection(
-        base_url=req.base_url,
+        base_url=base_url,
         model=req.model,
-        api_key=req.api_key,
+        api_key=effective_key,
         timeout_s=req.timeout_s,
     )
     return result

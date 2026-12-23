@@ -744,9 +744,9 @@ export function App() {
 
       {/* INSET ROUNDED MAIN CANVAS */}
       <main className="flex-1 s-canvas flex flex-col overflow-hidden min-w-0 relative">
-        {/* Frameless Windows Desktop In-App Window Controls (No title bar, no app name) */}
+        {/* Frameless Windows Desktop In-App Window Controls (Far-left in RTL, Far-right in LTR) */}
         {isDesktopApp && (
-          <div className="pywebview-drag-region h-9 shrink-0 flex items-center justify-end px-3 gap-1 select-none" dir="ltr">
+          <div className="pywebview-drag-region h-9 shrink-0 flex items-center justify-end px-3 gap-1 select-none">
             <button
               onClick={() => window.pywebview?.api?.minimize?.()}
               title="تصغير"
@@ -808,7 +808,15 @@ export function App() {
               <div className="s-card p-5 space-y-2">
                 <div className="flex items-center justify-between px-2 pb-1">
                   <h2 className="text-sm font-semibold">النماذج المضافة</h2>
-                  <button onClick={() => setSection('models')} className="text-xs" style={{ color: 'var(--s-secondary)' }}>إدارة</button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => configuredModels.forEach(({ entry }) => testEntry(entry))}
+                      className="text-xs px-2.5 py-1 s-btn-ghost"
+                    >
+                      فحص الكل
+                    </button>
+                    <button onClick={() => setSection('models')} className="text-xs" style={{ color: 'var(--s-secondary)' }}>إدارة</button>
+                  </div>
                 </div>
                 {configuredModels.map(({ profile, entry }, idx) => {
                   const key = `${entry.base_url}::${entry.model}`;
@@ -816,12 +824,20 @@ export function App() {
                   return (
                     <div key={`${key}_${idx}`} className="s-row px-3.5 py-2.5 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: st ? (st.ok ? 'var(--s-success)' : 'var(--s-danger)') : 'var(--s-muted)' }} />
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          title={st ? (st.ok ? 'متصل' : 'غير متصل') : 'لم يُفحص بعد'}
+                          style={{ background: st ? (st.ok ? 'var(--s-success)' : 'var(--s-danger)') : 'var(--s-muted)' }}
+                        />
                         <span className="text-sm font-medium truncate">{entry.model}</span>
-                        <span className="text-xs" style={{ color: 'var(--s-muted)' }}>{profile}</span>
+                        <span className="text-xs px-2 py-0.5 rounded-md" style={{ background: 'var(--s-canvas)', color: 'var(--s-muted)' }}>{profile}</span>
                       </div>
-                      <button onClick={() => testEntry(entry)} className="px-3 py-1 text-xs s-btn-ghost shrink-0">
-                        {st?.testing ? 'جاري الفحص...' : st ? (st.ok ? `يعمل · ${st.latency_ms}ms` : 'غير متصل') : 'فحص'}
+                      <button
+                        onClick={() => testEntry(entry)}
+                        className="px-3 py-1 text-xs s-btn-ghost shrink-0"
+                        style={st ? { color: st.ok ? 'var(--s-success)' : 'var(--s-danger)', borderColor: st.ok ? 'var(--s-success)' : 'var(--s-danger)' } : undefined}
+                      >
+                        {st?.testing ? 'جاري الفحص...' : st ? (st.ok ? `متصل · ${st.latency_ms}ms` : 'غير متصل · أعد الفحص') : 'فحص الاتصال'}
                       </button>
                     </div>
                   );
@@ -1603,29 +1619,76 @@ export function App() {
                 </button>
               </div>
 
-              {/* System & Docker Updates */}
-              <div className="s-card p-5 space-y-3">
+              {/* System, Windows Direct Update & Docker Updates */}
+              <div className="s-card p-5 space-y-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-semibold">إصدار النظام والتحديثات</div>
                     <div className="text-xs mt-0.5 font-mono" dir="ltr" style={{ color: 'var(--s-secondary)' }}>
-                      v{adminVersion} · ghcr.io/delonest/sanad-core:latest
+                      v{adminVersion} · DeloNest/Sanad
                     </div>
                   </div>
-                  <button
-                    onClick={async () => {
-                      const info = await apiFetch<UpdateCheck>('/v1/system/update-check');
-                      setUpdateInfo(info);
-                      notify(info.update_available ? `يتوفر إصدار v${info.latest_version}` : 'النظام على أحدث إصدار');
-                    }}
-                    className="px-4 py-2 text-xs s-btn-ghost"
-                  >
-                    فحص التحديثات
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={async () => {
+                        try {
+                          const info = await apiFetch<any>('/v1/system/update-check');
+                          setUpdateInfo(info);
+                          notify(info.update_available ? `يتوفر تحديث جديد v${info.latest_version}` : 'النظام على أحدث إصدار');
+                        } catch (e: any) {
+                          notify(e.message || 'تعذر فحص التحديثات');
+                        }
+                      }}
+                      className="px-4 py-2 text-xs s-btn-ghost"
+                    >
+                      فحص التحديثات
+                    </button>
+                  </div>
                 </div>
-                <div className="p-3 rounded-xl text-xs font-mono" dir="ltr" style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-border)', color: 'var(--s-secondary)' }}>
-                  docker compose pull && docker compose up -d
-                </div>
+
+                {updateInfo?.update_available && (
+                  <div className="p-4 rounded-xl flex items-center justify-between gap-3" style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-ok)' }}>
+                    <div className="space-y-1">
+                      <div className="text-sm font-semibold" style={{ color: 'var(--s-ok)' }}>
+                        يتوفر إصدار جديد: v{updateInfo.latest_version}
+                      </div>
+                      <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>
+                        {(updateInfo as any).can_direct_update
+                          ? 'يمكنك التحديث مباشرة الآن دون الحاجة لتحميل يدوي.'
+                          : 'يمكنك التحديث عبر سحب أحدث صورة Docker أو من صفحة الإصدارات.'}
+                      </div>
+                    </div>
+                    {(updateInfo as any).can_direct_update ? (
+                      <button
+                        onClick={async () => {
+                          notify('جاري تنزيل التحديث وتجهيز التثبيت التلقائي...');
+                          try {
+                            const res = await apiFetch<{ message?: string }>(
+                              `/v1/system/update-windows?variant=${isDesktopApp ? 'desktop' : 'server'}`,
+                              { method: 'POST' }
+                            );
+                            notify(res.message || 'بدأ التثبيت التلقائي للتحديث');
+                          } catch (e: any) {
+                            notify(e.message || 'فشل التحديث المباشر');
+                          }
+                        }}
+                        className="px-4 py-2 text-xs s-btn-primary shrink-0"
+                      >
+                        تحديث الآن
+                      </button>
+                    ) : (
+                      <a href={updateInfo.release_url} target="_blank" rel="noreferrer" className="px-4 py-2 text-xs s-btn-primary shrink-0">
+                        عرض الإصدار
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {!((updateInfo as any)?.can_direct_update) && (
+                  <div className="p-3 rounded-xl text-xs font-mono" dir="ltr" style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-border)', color: 'var(--s-secondary)' }}>
+                    docker compose pull && docker compose up -d
+                  </div>
+                )}
               </div>
             </div>
           </div>

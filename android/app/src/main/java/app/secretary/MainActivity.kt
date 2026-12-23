@@ -140,6 +140,54 @@ class MainActivity : FragmentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
+                        val bioPrefs = remember { getSharedPreferences("sanad_security_prefs", MODE_PRIVATE) }
+                        var isBioUnlocked by remember { mutableStateOf(!bioPrefs.getBoolean("biometric_lock", false)) }
+
+                        fun promptBioUnlock() {
+                            val prompt = androidx.biometric.BiometricPrompt(
+                                this@MainActivity,
+                                ContextCompat.getMainExecutor(this@MainActivity),
+                                object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                                    override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
+                                        isBioUnlocked = true
+                                    }
+                                }
+                            )
+                            val info = androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+                                .setTitle("فتح تطبيق سند")
+                                .setSubtitle("تحقق بالبصمة أو الوجه للمتابعة")
+                                .setAllowedAuthenticators(
+                                    androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                                        androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                                )
+                                .build()
+                            prompt.authenticate(info)
+                        }
+
+                        LaunchedEffect(isBioUnlocked) {
+                            if (!isBioUnlocked) promptBioUnlock()
+                        }
+
+                        if (!isBioUnlocked) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.mipmap.ic_launcher),
+                                        contentDescription = "سند",
+                                        modifier = Modifier.size(72.dp).clip(RoundedCornerShape(20.dp))
+                                    )
+                                    Text("سند مقفل بالبصمة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Button(onClick = { promptBioUnlock() }, shape = RoundedCornerShape(50)) {
+                                        Text("فتح بالبصمة")
+                                    }
+                                }
+                            }
+                            return@Surface
+                        }
+
                         var selectedTab by remember { mutableIntStateOf(0) }
                         val wsClient = activeWsClient
 
@@ -222,6 +270,16 @@ class MainActivity : FragmentActivity() {
                                                 icon = { Icon(Icons.Default.Shield, contentDescription = null) },
                                                 shape = RoundedCornerShape(16.dp)
                                             )
+                                            NavigationDrawerItem(
+                                                label = { Text("إدارة الخادم (النماذج والذاكرة)") },
+                                                selected = selectedTab == 3,
+                                                onClick = {
+                                                    selectedTab = 3
+                                                    uiScope.launch { drawerState.close() }
+                                                },
+                                                icon = { Icon(Icons.Default.Dns, contentDescription = null) },
+                                                shape = RoundedCornerShape(16.dp)
+                                            )
 
                                             NavigationDrawerItem(
                                                 label = { Text("الإعدادات والخادم") },
@@ -274,6 +332,11 @@ class MainActivity : FragmentActivity() {
                                                     activeWsClient = null
                                                     Toast.makeText(this@MainActivity, "تم فك ارتباط الجهاز", Toast.LENGTH_SHORT).show()
                                                 }
+                                            )
+                                            3 -> app.secretary.ui.HostAdminScreen(
+                                                serverUrl = wsClient.serverUrl,
+                                                token = wsClient.token,
+                                                onBack = { selectedTab = 0 }
                                             )
                                         }
                                     }
