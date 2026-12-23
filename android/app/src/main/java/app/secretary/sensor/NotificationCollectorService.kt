@@ -15,6 +15,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -25,6 +29,8 @@ class NotificationCollectorService : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var bgWsClient: SanadWebSocketClient? = null
+    private val directHttpClient by lazy { TokenRefreshHelper.createAuthenticatedClient(applicationContext) }
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     companion object {
         private const val TAG = "NotificationCollector"
@@ -152,18 +158,47 @@ class NotificationCollectorService : NotificationListenerService() {
             put("occurred_at", occurredAt)
         }
 
-        // كتابة SQLite في خيط خلفي IO (عدم حجب الـ Main Thread)
+        // إرسال حي وفوري للخادم (< 200ms) بدل انتظار WorkManager، مع Fallback إلى Outbox عند انقطاع الشبكة
         serviceScope.launch {
-            try {
-                val db = OutboxDbHelper.getInstance(applicationContext)
-                val rowId = db.enqueueEvent("notification", externalId, payload)
-                if (rowId != -1L) {
-                    Log.d(TAG, "Enqueued notification from $pkg")
-                    OutboxSyncWorker.enqueueImmediateSync(applicationContext)
+            val sentImmediately = sendEventImmediately(payload)
+            if (!sentImmediately) {
+                try {
+                    val db = OutboxDbHelper.getInstance(applicationContext)
+                    val rowId = db.enqueueEvent("notification", externalId, payload)
+                    if (rowId != -1L) {
+                        Log.d(TAG, "Queued notification fallback in outbox from $pkg")
+                        OutboxSyncWorker.enqueueImmediateSync(applicationContext)
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to enqueue notification event", e)
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to enqueue notification event", e)
             }
+        }
+    }
+
+    private fun sendEventImmediately(eventPayload: JSONObject): Boolean {
+        val serverUrl = SessionManager.getServerUrl(applicationContext).trimEnd('/')
+        val token = SessionManager.getAccessToken(applicationContext)
+        if (serverUrl.isBlank() || token.isNullOrBlank()) return false
+        return try {
+            val arr = JSONArray().apply { put(eventPayload) }
+            val req = Request.Builder()
+                .url("$serverUrl/v1/ingest/events")
+                .header("Authorization", "Bearer $token")
+                .post(arr.toString().toRequestBody(jsonMediaType))
+                .build()
+            directHttpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    Log.i(TAG, "Real-time notification delivered immediately to host")
+                    true
+                } else {
+                    Log.w(TAG, "Immediate ingest failed (${resp.code}), falling back to outbox")
+                    false
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Immediate ingest network error, falling back to outbox: ${e.message}")
+            false
         }
     }
 }

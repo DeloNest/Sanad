@@ -46,6 +46,8 @@ interface ApprovalItem {
   risk_tier: number;
   args_hash: string;
   status: string;
+  expires_at?: string;
+  result?: { ok?: boolean; error?: string; detail?: string } | null;
   preview: {
     title?: string;
     draft_text?: string;
@@ -498,18 +500,30 @@ export function App() {
 
   async function decideApproval(item: ApprovalItem, decision: 'APPROVE' | 'REJECT') {
     const edited = editDrafts[item.id];
-    await apiFetch(`/v1/workspace/approvals/${item.id}/decide`, {
-      method: 'POST',
-      body: JSON.stringify({
-        version: item.version,
-        args_hash: item.args_hash,
-        decision,
-        edited_text: edited && edited !== item.preview.draft_text ? edited : null,
-        biometric_ok: item.risk_tier === 3,
-      }),
-    });
-    notify(decision === 'APPROVE' ? 'تم الاعتماد' : 'تم الرفض');
-    loadAll();
+    try {
+      await apiFetch(`/v1/workspace/approvals/${item.id}/decide`, {
+        method: 'POST',
+        body: JSON.stringify({
+          version: item.version,
+          args_hash: item.args_hash,
+          decision,
+          edited_text: edited && edited.trim() && edited !== item.preview.draft_text ? edited.trim() : null,
+          biometric_ok: item.risk_tier === 3,
+        }),
+      });
+      notify(decision === 'APPROVE' ? 'تم الاعتماد وإرسال الأمر للتنفيذ' : 'تم الرفض');
+      loadAll();
+    } catch (e: any) {
+      notify(e.message || 'تعذر تنفيذ القرار — ربما انتهت صلاحية الطلب');
+      loadAll();
+    }
+  }
+
+  function requestRewriteInChat(item: ApprovalItem, tone: string) {
+    const recipient = item.preview.recipient?.name || 'المرسل';
+    const currentText = editDrafts[item.id] ?? item.preview.draft_text ?? '';
+    setSection('chat');
+    setChatInput(`أعد صياغة هذا الرد إلى ${recipient} بأسلوب ${tone}: "${currentText}"`);
   }
 
   async function refreshBrowserFrame() {
@@ -888,10 +902,23 @@ export function App() {
                       readOnly={a.status !== 'PENDING_APPROVAL'}
                       className="w-full p-3.5 text-sm s-input"
                     />
+                    {a.result?.error && (
+                      <div className="text-xs px-3 py-2 rounded-xl" style={{ background: 'var(--s-danger-bg)', color: 'var(--s-danger)' }}>
+                        {a.result.error}
+                      </div>
+                    )}
                     {a.status === 'PENDING_APPROVAL' && (
-                      <div className="flex items-center gap-2">
-                        <button onClick={() => decideApproval(a, 'APPROVE')} className="px-5 py-2 text-sm s-btn-primary">اعتماد</button>
-                        <button onClick={() => decideApproval(a, 'REJECT')} className="px-4 py-2 text-sm s-btn-danger mr-auto">رفض</button>
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs" style={{ color: 'var(--s-muted)' }}>إعادة صياغة:</span>
+                          <button onClick={() => requestRewriteInChat(a, 'مختصر جداً')} className="px-3 py-1 text-xs s-btn-ghost">مختصر</button>
+                          <button onClick={() => requestRewriteInChat(a, 'رسمي ومهني')} className="px-3 py-1 text-xs s-btn-ghost">رسمي</button>
+                          <button onClick={() => requestRewriteInChat(a, 'ودي ولطيف')} className="px-3 py-1 text-xs s-btn-ghost">ودي</button>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button onClick={() => decideApproval(a, 'APPROVE')} className="px-5 py-2 text-sm s-btn-primary">اعتماد وإرسال</button>
+                          <button onClick={() => decideApproval(a, 'REJECT')} className="px-4 py-2 text-sm s-btn-danger mr-auto">رفض</button>
+                        </div>
                       </div>
                     )}
                   </div>
