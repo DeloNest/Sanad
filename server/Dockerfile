@@ -57,9 +57,17 @@ ENV AUTO_INIT_DB=true
 USER 10001:10001
 
 # فحص ذاتي إلزامي وقت البناء للتأكد من أن محرك Playwright يعمل بلا أخطاء WriteUnixTransport على amd64 و arm64
-RUN python -c "import asyncio; from playwright.async_api import async_playwright; \
-    async def _check(): p = await async_playwright().start(); await p.stop(); \
-    asyncio.run(_check()); print('Playwright driver self-test OK')"
+RUN python - <<'EOF'
+import asyncio
+from playwright.async_api import async_playwright
+
+async def _check() -> None:
+    p = await async_playwright().start()
+    await p.stop()
+
+asyncio.run(_check())
+print("Playwright driver self-test OK")
+EOF
 
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--loop", "asyncio"]
