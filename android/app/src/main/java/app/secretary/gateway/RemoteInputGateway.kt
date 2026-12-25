@@ -10,12 +10,16 @@ import android.util.Log
 object RemoteInputGateway {
     private const val TAG = "RemoteInputGateway"
 
-    // حفظ الإجراءات الفعالة بالـ thread_key أو notificationKey
+    // حفظ الإجراءات الفعالة بالـ thread_key وبمفتاح بديل (appPackage:sender) لمقاومة تحديث إشعارات واتساب
     private val activeActions = mutableMapOf<String, Notification.Action>()
+    private val fallbackBySender = mutableMapOf<String, Notification.Action>()
 
-    fun registerAction(key: String, action: Notification.Action) {
+    fun registerAction(key: String, action: Notification.Action, appPackage: String = "", sender: String = "") {
         synchronized(activeActions) {
             activeActions[key] = action
+            if (appPackage.isNotBlank() && sender.isNotBlank()) {
+                fallbackBySender["$appPackage:${sender.trim().lowercase()}"] = action
+            }
         }
         Log.d(TAG, "Registered reply action for key: $key")
     }
@@ -32,11 +36,23 @@ object RemoteInputGateway {
         }
     }
 
-    fun sendReply(context: Context, key: String, replyText: String): Boolean {
+    fun sendReply(
+        context: Context,
+        key: String,
+        replyText: String,
+        appPackage: String = "",
+        sender: String = ""
+    ): Boolean {
         val action = synchronized(activeActions) {
             activeActions[key]
+                ?: if (appPackage.isNotBlank() && sender.isNotBlank()) {
+                    fallbackBySender["$appPackage:${sender.trim().lowercase()}"]
+                } else null
+                ?: activeActions.entries.firstOrNull { (k, _) ->
+                    appPackage.isNotBlank() && k.contains(appPackage)
+                }?.value
         } ?: run {
-            Log.w(TAG, "No active reply action found for key: $key")
+            Log.w(TAG, "No active reply action found for key: $key (pkg=$appPackage, sender=$sender)")
             return false
         }
 

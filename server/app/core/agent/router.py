@@ -144,11 +144,56 @@ _CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
     ),
     "email": (
         "ايميل",
+        "ايميلات",
         "بريد",
         "جيميل",
+        "اوتلوك",
         "email",
         "gmail",
+        "outlook",
         "mail",
+        "inbox",
+        "الوارد",
+    ),
+    "browser": (
+        "متصفح",
+        "موقع",
+        "افتح",
+        "تصفح",
+        "واتساب ويب",
+        "واتس ويب",
+        "تيليجرام ويب",
+        "لينكد",
+        "لينكدان",
+        "linkedin",
+        "browser",
+        "whatsapp web",
+        "telegram web",
+        "http://",
+        "https://",
+    ),
+    "jobs": (
+        "وظيفه",
+        "وظايف",
+        "وظائف",
+        "توظيف",
+        "سيره",
+        "سيرتي",
+        "الذاتيه",
+        "قدم لي",
+        "تقديم",
+        "جدارات",
+        "تمهير",
+        "لينكد",
+        "لينكدان",
+        "linkedin",
+        "job",
+        "jobs",
+        "career",
+        "cv",
+        "resume",
+        "اخبار الوظايف",
+        "اخبار الوظائف",
     ),
 }
 
@@ -184,9 +229,10 @@ def route_request(
         if any(kw in norm for kw in keywords):
             matched.add(cat)
 
-    # إذا طلب الرد، نضيف inbox تلقائياً ليجلب event_id المطلوب لقاعدة R-02
+    # إذا طلب الرد، نضيف inbox و browser تلقائياً ليجلب event_id أو يرد عبر متصفح سند الدائم
     if "reply" in matched:
         matched.add("inbox")
+        matched.add("browser")
 
     # إذا لم يطابق أي أداة خارجية: سؤال معرفي أو محادثة عامة
     if not matched:

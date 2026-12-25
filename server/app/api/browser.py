@@ -60,6 +60,12 @@ async def stop_browser(_actor: str = Depends(require_web_auth)) -> dict[str, boo
     return {"ok": True}
 
 
+@router.post("/save-state")
+async def save_browser_state(_actor: str = Depends(require_web_auth)) -> dict[str, bool]:
+    saved = await browser_service.save_session_state()
+    return {"ok": saved}
+
+
 @router.post("/navigate")
 async def navigate_browser(
     req: NavigateRequest,

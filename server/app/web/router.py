@@ -263,7 +263,9 @@ async def update_web_models(
                 if bu == "https://api.deepseek.com":
                     bu = "https://api.deepseek.com/v1"
                 e.base_url = bu
-                if (not e.api_key or e.api_key.startswith("***") or e.api_key.startswith("•••")) and bu in old_keys:
+                if (
+                    not e.api_key or e.api_key.startswith("***") or e.api_key.startswith("•••")
+                ) and bu in old_keys:
                     e.api_key = old_keys[bu]
 
         save_models_config(new_config)

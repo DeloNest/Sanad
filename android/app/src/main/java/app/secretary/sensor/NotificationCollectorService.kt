@@ -44,14 +44,14 @@ class NotificationCollectorService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        // إعادة فهرسة الإشعارات النشطة لتمكين RemoteInput بعد إعادة تشغيل الخدمة
+        // فهرسة ورفع جميع الإشعارات النشطة فوراً عند اتصال الخدمة لضمان عدم فوات أي رسالة حية
         serviceScope.launch {
             try {
                 activeNotifications?.forEach { sbn ->
-                    registerReplyActionIfAny(sbn)
+                    processStatusBarNotification(sbn)
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to re-index active notifications", e)
+                Log.w(TAG, "Failed to sync active notifications on connect", e)
             }
             startBackgroundExecChannel()
         }
@@ -66,12 +66,14 @@ class NotificationCollectorService : NotificationListenerService() {
                     if (event.kind == "send_notification_reply" || event.kind == "propose_reply" || event.kind == "send_reply") {
                         val text = event.args.optString("text", "").ifBlank { event.args.optString("draft_text", "") }
                         val key = event.args.optString("thread_key", "")
-                        val ok = RemoteInputGateway.sendReply(applicationContext, key, text)
+                        val pkg = event.args.optString("app_package", "")
+                        val sender = event.args.optString("sender_name", "")
+                        val ok = RemoteInputGateway.sendReply(applicationContext, key, text, pkg, sender)
                         client.sendDeviceExecResult(
                             actionId = event.actionId,
                             version = event.version,
                             status = if (ok) "SENT_VERIFIED" else "FAILED",
-                            detail = if (ok) "Dispatched via background RemoteInput" else "Action key not found"
+                            detail = if (ok) "Dispatched via RemoteInput" else "انتهت صلاحية إشعار الرد في شريط النظام؛ جرّب الرد عبر متصفح سند الدائم."
                         )
                     }
                 }
@@ -91,12 +93,12 @@ class NotificationCollectorService : NotificationListenerService() {
         RemoteInputGateway.removeAction(sbn.key)
     }
 
-    private fun registerReplyActionIfAny(sbn: StatusBarNotification): Boolean {
+    private fun registerReplyActionIfAny(sbn: StatusBarNotification, senderTitle: String = ""): Boolean {
         val notification = sbn.notification ?: return false
         val actions = notification.actions ?: return false
         for (action in actions) {
             if (action.remoteInputs != null && action.remoteInputs.isNotEmpty()) {
-                RemoteInputGateway.registerAction(sbn.key, action)
+                RemoteInputGateway.registerAction(sbn.key, action, sbn.packageName, senderTitle)
                 return true
             }
         }
@@ -106,7 +108,10 @@ class NotificationCollectorService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
         if (sbn == null) return
+        processStatusBarNotification(sbn)
+    }
 
+    private fun processStatusBarNotification(sbn: StatusBarNotification) {
         val pkg = sbn.packageName
         if (IGNORED_PACKAGES.contains(pkg)) return
 
@@ -116,18 +121,39 @@ class NotificationCollectorService : NotificationListenerService() {
         if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
 
         val extras = notification.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+        var title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
         val conversationTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
         val isGroup = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
 
-        val content = if (!bigText.isNullOrEmpty()) bigText else text
+        // استخراج أحدث رسالة حقيقية من MessagingStyle (مهم لواتساب وتيليجرام عند تجميع عدة رسائل)
+        var messagingContent: String? = null
+        try {
+            val msgs = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            if (!msgs.isNullOrEmpty()) {
+                val lastBundle = msgs.last() as? android.os.Bundle
+                val msgText = lastBundle?.getCharSequence("text")?.toString()?.trim()
+                val msgSender = lastBundle?.getCharSequence("sender")?.toString()?.trim()
+                if (!msgText.isNullOrEmpty()) {
+                    messagingContent = msgText
+                }
+                if (title.isBlank() && !msgSender.isNullOrBlank()) {
+                    title = msgSender
+                }
+            }
+        } catch (_: Throwable) {}
+
+        val content = when {
+            !messagingContent.isNullOrEmpty() -> messagingContent
+            !bigText.isNullOrEmpty() -> bigText
+            else -> text
+        }
         if (content.isEmpty() && title.isEmpty()) return
 
         // استخدام sbn.key الفريد لمنع اختلاط المحادثات عند اشتراكها في نفس id مع tag مختلف
         val threadKey = sbn.key
-        val replyCapable = registerReplyActionIfAny(sbn)
+        val replyCapable = registerReplyActionIfAny(sbn, title)
 
         val df = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
         df.timeZone = TimeZone.getTimeZone("UTC")

@@ -73,7 +73,17 @@ TOOL_CATEGORIES: dict[str, tuple[str, ...]] = {
     "reminders": ("schedule_reminder", "schedule_message", "todo_create"),
     "documents": ("read_document", "generate_document"),
     "calendar": ("calendar_list", "calendar_create"),
-    "email": ("gmail_search", "gmail_create_draft", "gmail_send"),
+    "email": (
+        "email_list_recent",
+        "email_search",
+        "email_read",
+        "email_send",
+        "gmail_search",
+        "gmail_create_draft",
+        "gmail_send",
+    ),
+    "browser": ("browser_open", "browser_read", "browser_interact", "browser_send_message"),
+    "jobs": ("jobs_search", "jobs_news", "linkedin_apply_assist"),
 }
 
 
@@ -174,6 +184,61 @@ def _build_lazy_factories() -> dict[str, Callable[[], BaseTool]]:
 
         return GmailSendTool()
 
+    def _email_list() -> BaseTool:
+        from app.tools.email_multi import EmailListRecentTool
+
+        return EmailListRecentTool()
+
+    def _email_search() -> BaseTool:
+        from app.tools.email_multi import EmailSearchTool
+
+        return EmailSearchTool()
+
+    def _email_read() -> BaseTool:
+        from app.tools.email_multi import EmailReadTool
+
+        return EmailReadTool()
+
+    def _email_send() -> BaseTool:
+        from app.tools.email_multi import EmailSendTool
+
+        return EmailSendTool()
+
+    def _browser_open() -> BaseTool:
+        from app.tools.browser_tools import BrowserOpenTool
+
+        return BrowserOpenTool()
+
+    def _browser_read() -> BaseTool:
+        from app.tools.browser_tools import BrowserReadTool
+
+        return BrowserReadTool()
+
+    def _browser_interact() -> BaseTool:
+        from app.tools.browser_tools import BrowserInteractTool
+
+        return BrowserInteractTool()
+
+    def _browser_send() -> BaseTool:
+        from app.tools.browser_tools import BrowserSendMessageTool
+
+        return BrowserSendMessageTool()
+
+    def _jobs_search() -> BaseTool:
+        from app.tools.jobs import JobsSearchTool
+
+        return JobsSearchTool()
+
+    def _jobs_news() -> BaseTool:
+        from app.tools.jobs import JobsNewsTool
+
+        return JobsNewsTool()
+
+    def _linkedin_apply() -> BaseTool:
+        from app.tools.jobs import LinkedInApplyAssistTool
+
+        return LinkedInApplyAssistTool()
+
     return {
         "search_inbox": _inbox_search,
         "get_recent_messages": _inbox_recent,
@@ -193,6 +258,17 @@ def _build_lazy_factories() -> dict[str, Callable[[], BaseTool]]:
         "gmail_search": _gmail_search,
         "gmail_create_draft": _gmail_draft,
         "gmail_send": _gmail_send,
+        "email_list_recent": _email_list,
+        "email_search": _email_search,
+        "email_read": _email_read,
+        "email_send": _email_send,
+        "browser_open": _browser_open,
+        "browser_read": _browser_read,
+        "browser_interact": _browser_interact,
+        "browser_send_message": _browser_send,
+        "jobs_search": _jobs_search,
+        "jobs_news": _jobs_news,
+        "linkedin_apply_assist": _linkedin_apply,
     }
 
 

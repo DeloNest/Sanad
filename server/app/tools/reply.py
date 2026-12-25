@@ -77,6 +77,7 @@ class ProposeReplyTool(BaseTool):
                 "event_id": event.id,
                 "thread_key": event.thread_key,
                 "app_package": event.app_package,
+                "sender_name": event.sender_name or "",
                 "text": args.draft_text,
             }
 

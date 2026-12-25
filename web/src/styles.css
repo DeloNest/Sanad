@@ -1,27 +1,50 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+@import "@heroui/styles";
 
-:root {
-  --s-bg: #0D0D0F;
-  --s-sidebar: #111114;
-  --s-canvas: #17171B;
-  --s-surface: #1E1E23;
-  --s-hover: #26262C;
-  --s-active: #2A2A31;
-  --s-text: #F4F4F6;
-  --s-secondary: #8E8E95;
-  --s-muted: #5E5E66;
-  --s-border: #24242A;
-  --s-border-strong: #32323A;
-  --s-accent: #F4F4F6;
-  --s-accent-on: #0D0D0F;
-  --s-success: #34D399;
-  --s-success-bg: rgba(52, 211, 153, 0.1);
-  --s-warning: #FBBF24;
-  --s-warning-bg: rgba(251, 191, 36, 0.1);
-  --s-danger: #F87171;
-  --s-danger-bg: rgba(248, 113, 113, 0.1);
+/* HeroUI v3 Obsidian Dark + Arabic RTL Token Overrides */
+:root,
+[data-theme="dark"],
+.dark {
+  --font-sans: 'Cairo', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cairo', ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* HeroUI Semantic Surfaces (Zinc/Obsidian Neutral Hierarchy) */
+  --background: #09090B;
+  --foreground: #FAFAFA;
+  --surface: #141417;
+  --surface-secondary: #1B1B20;
+  --surface-tertiary: #232329;
+  --border: #27272A;
+  --divider: #27272A;
+  --accent: #FAFAFA;
+  --accent-foreground: #09090B;
+  --muted: #A1A1AA;
+  --success: #17C964;
+  --warning: #F5A524;
+  --danger: #F31260;
+
+  /* Unified Sanad HeroUI Variables */
+  --s-bg: #09090B;
+  --s-sidebar: #0D0D10;
+  --s-canvas: #121215;
+  --s-surface: #18181B;
+  --s-surface-2: #222227;
+  --s-hover: #27272A;
+  --s-active: #2E2E34;
+  --s-text: #FAFAFA;
+  --s-secondary: #A1A1AA;
+  --s-muted: #71717A;
+  --s-border: #27272A;
+  --s-border-strong: #3F3F46;
+  --s-accent: #FAFAFA;
+  --s-accent-on: #09090B;
+  --s-ok: #17C964;
+  --s-success: #17C964;
+  --s-success-bg: rgba(23, 201, 100, 0.12);
+  --s-warning: #F5A524;
+  --s-warning-bg: rgba(245, 165, 36, 0.12);
+  --s-danger: #F31260;
+  --s-danger-bg: rgba(243, 18, 96, 0.12);
 }
 
 * {
@@ -38,7 +61,7 @@ body,
   color: var(--s-text);
   font-family: 'Cairo', system-ui, -apple-system, sans-serif;
   font-size: 15px;
-  line-height: 1.75;
+  line-height: 1.7;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -55,17 +78,18 @@ textarea::placeholder {
   opacity: 1;
 }
 
+/* HeroUI-style Switch for standard checkboxes */
 input[type='checkbox'] {
   appearance: none;
   -webkit-appearance: none;
-  width: 40px;
-  height: 22px;
+  width: 44px;
+  height: 24px;
   border-radius: 9999px;
   background-color: var(--s-hover);
   border: 1px solid var(--s-border-strong);
   position: relative;
   cursor: pointer;
-  transition: background-color 160ms ease, border-color 160ms ease;
+  transition: background-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 180ms ease;
   flex-shrink: 0;
 }
 
@@ -74,11 +98,11 @@ input[type='checkbox']::after {
   position: absolute;
   top: 2px;
   right: 2px;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 9999px;
   background-color: var(--s-secondary);
-  transition: transform 160ms ease, background-color 160ms ease;
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 180ms ease;
 }
 
 input[type='checkbox']:checked {
@@ -87,7 +111,7 @@ input[type='checkbox']:checked {
 }
 
 input[type='checkbox']:checked::after {
-  transform: translateX(-18px);
+  transform: translateX(-20px);
   background-color: var(--s-bg);
 }
 
@@ -96,16 +120,19 @@ input[type='checkbox']:checked::after {
   padding: 0 !important;
 }
 
+/* HeroUI Surface Primitives */
 .s-canvas {
   background-color: var(--s-canvas);
   border: 1px solid var(--s-border);
-  border-radius: 22px;
+  border-radius: 20px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .s-card {
   background-color: var(--s-surface);
   border: 1px solid var(--s-border);
-  border-radius: 18px;
+  border-radius: 16px;
+  transition: border-color 150ms ease, background-color 150ms ease;
 }
 
 .s-row {
@@ -118,9 +145,9 @@ input[type='checkbox']:checked::after {
 }
 
 .s-nav-item {
-  border-radius: 9999px;
+  border-radius: 12px;
   color: var(--s-secondary);
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color 150ms ease, color 150ms ease, transform 120ms ease;
 }
 
 .s-nav-item:hover {
@@ -131,71 +158,95 @@ input[type='checkbox']:checked::after {
 .s-nav-item[data-active='true'] {
   background-color: var(--s-active);
   color: var(--s-text);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .s-input {
   background-color: var(--s-surface);
   border: 1px solid var(--s-border);
-  border-radius: 14px;
+  border-radius: 12px;
   color: var(--s-text);
-  transition: border-color 140ms ease;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
 .s-input:focus {
   outline: none;
   border-color: var(--s-border-strong);
+  box-shadow: 0 0 0 2px rgba(250, 250, 250, 0.08);
 }
 
 .s-btn-primary {
   background-color: var(--s-accent);
   color: var(--s-accent-on);
-  border-radius: 9999px;
-  font-weight: 500;
-  transition: opacity 140ms ease;
+  border-radius: 12px;
+  font-weight: 600;
+  transition: opacity 150ms ease, transform 120ms ease;
 }
 
-.s-btn-primary:hover {
+.s-btn-primary:hover:not(:disabled) {
   opacity: 0.9;
 }
 
+.s-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
 .s-btn-primary:disabled {
-  opacity: 0.4;
+  opacity: 0.38;
   cursor: not-allowed;
 }
 
 .s-btn-ghost {
-  background-color: var(--s-surface);
-  border: 1px solid var(--s-border);
+  background-color: var(--s-surface-2);
   color: var(--s-text);
-  border-radius: 9999px;
-  transition: background-color 140ms ease;
+  border: 1px solid var(--s-border);
+  border-radius: 12px;
+  font-weight: 500;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
 }
 
-.s-btn-ghost:hover {
+.s-btn-ghost:hover:not(:disabled) {
   background-color: var(--s-hover);
+  border-color: var(--s-border-strong);
 }
 
 .s-btn-danger {
   background-color: var(--s-danger-bg);
   color: var(--s-danger);
+  border: 1px solid rgba(243, 18, 96, 0.25);
+  border-radius: 12px;
+  font-weight: 500;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.s-btn-danger:hover:not(:disabled) {
+  background-color: rgba(243, 18, 96, 0.2);
+}
+
+.s-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
   border-radius: 9999px;
-  transition: opacity 140ms ease;
+  font-size: 12px;
+  font-weight: 500;
+  background-color: var(--s-surface-2);
+  border: 1px solid var(--s-border);
+  color: var(--s-secondary);
 }
 
-.s-btn-danger:hover {
-  opacity: 0.85;
-}
-
-/* Custom sleek dark scrollbar */
+/* Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
 ::-webkit-scrollbar-thumb {
-  background: #2A2A31;
+  background: var(--s-border-strong);
   border-radius: 9999px;
 }

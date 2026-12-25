@@ -67,6 +67,41 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onBackground
         )
 
+        // بطاقة استثناء تحسين البطارية لضمان الإشعارات الحية 24/7
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("العمل الحي في الخلفية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "استثناء سند من تحسين البطارية لقراءة الإشعارات فور وصولها بدون تأخير",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        try {
+                            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        } catch (_: Throwable) {
+                            Toast.makeText(context, "افتح إعدادات البطارية للتطبيق واختر (غير مقيد)", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("إعداد")
+                }
+            }
+        }
+
         // بطاقة قفل التطبيق بالبصمة
         val bioPrefs = remember { context.getSharedPreferences("sanad_security_prefs", android.content.Context.MODE_PRIVATE) }
         var bioEnabled by remember { mutableStateOf(bioPrefs.getBoolean("biometric_lock", false)) }

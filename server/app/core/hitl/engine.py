@@ -341,6 +341,67 @@ class HITLEngine:
             )
             return
 
+        # تنفيذ إرسال بريد إلكتروني عبر حسابات البريد المتعددة (IMAP/SMTP) بعد الموافقة البشرية
+        if action.executor == "email_multi" or action.kind == "email_send":
+            from app.api.email_accounts import send_email_via_account
+
+            try:
+                res = await send_email_via_account(
+                    session=session,
+                    account_id=str(args_data.get("account_id", "")),
+                    to_addr=str(args_data.get("to", "")),
+                    subject=str(args_data.get("subject", "")),
+                    body=str(args_data.get("body") or args_data.get("text") or ""),
+                )
+                action.status = "EXECUTED"
+                action.result_json = json.dumps(res, ensure_ascii=False)
+            except Exception as e:  # noqa: BLE001
+                action.status = "FAILED"
+                action.result_json = json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+            action.executed_at = now_iso
+            await append_audit_log(
+                session=session,
+                actor="server",
+                event="email_multi_dispatched",
+                ref_id=action.id,
+                details={"status": action.status},
+            )
+            return
+
+        # تنفيذ إجراءات متصفح سند الدائم (واتساب ويب / تيليجرام ويب / LinkedIn) بعد الموافقة البشرية
+        if action.executor == "browser":
+            from app.core.browser.service import browser_service
+
+            try:
+                if action.kind == "browser_send_message":
+                    res = await browser_service.send_web_messenger_reply(
+                        platform=str(args_data.get("platform", "whatsapp_web")),
+                        recipient=str(args_data.get("recipient", "")),
+                        message=str(args_data.get("text") or args_data.get("message") or ""),
+                    )
+                else:
+                    job_url = str(args_data.get("job_url", ""))
+                    nav = await browser_service.navigate(job_url, actor="agent") if job_url else {}
+                    res = {
+                        "ok": True,
+                        "url": nav.get("url", job_url),
+                        "detail": "تم فتح الوظيفة وتجهيزها في متصفح سند الدائم؛ يمكنك إكمال أي سؤال نهائي من تبويب المتصفح.",
+                    }
+                action.status = "EXECUTED"
+                action.result_json = json.dumps(res, ensure_ascii=False)
+            except Exception as e:  # noqa: BLE001
+                action.status = "FAILED"
+                action.result_json = json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+            action.executed_at = now_iso
+            await append_audit_log(
+                session=session,
+                actor="server",
+                event="browser_action_dispatched",
+                ref_id=action.id,
+                details={"kind": action.kind, "status": action.status},
+            )
+            return
+
         # تنفيذ رد Telegram Connected Business Bot الفعلي بعد الموافقة البشرية
         if action.executor == "telegram_business" or action.kind == "telegram_reply":
             from app.core.channels.telegram_business import send_telegram_business_reply

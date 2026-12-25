@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, loginPasskey } from './api';
 import ConversationsPanel from './ConversationsPanel';
+import EmailHub from './EmailHub';
+import JobsHub from './JobsHub';
 import { MessageContent } from './MessageContent';
 import { DesktopWindowBar, ProviderBrandIcon, ProviderCards } from './ProviderCards';
 import { QrBox } from './QrBox';
@@ -21,6 +23,8 @@ declare global {
 type SectionId =
   | 'home'
   | 'chat'
+  | 'email'
+  | 'jobs'
   | 'approvals'
   | 'tasks'
   | 'files'
@@ -637,10 +641,12 @@ export function App() {
   const mainNav: Array<{ id: SectionId; label: string; icon: string; count?: number }> = [
     { id: 'home', label: 'الرئيسية', icon: 'home' },
     { id: 'chat', label: 'المحادثات', icon: 'chat', count: convCount || undefined },
+    { id: 'email', label: 'البريد الموحّد', icon: 'mail' },
+    { id: 'jobs', label: 'الوظائف والسيرة', icon: 'briefcase' },
     { id: 'approvals', label: 'الموافقات', icon: 'check', count: pendingApprovals.length || undefined },
     { id: 'tasks', label: 'المهام', icon: 'tasks', count: scheduledJobs.length || undefined },
     { id: 'files', label: 'الملفات', icon: 'files', count: files.length || undefined },
-    { id: 'browser', label: 'المتصفح', icon: 'browser' },
+    { id: 'browser', label: 'المتصفح الدائم', icon: 'browser' },
   ];
 
   const settingsNav: Array<{ id: SectionId; label: string; icon: string; count?: number }> = [
@@ -1080,22 +1086,85 @@ export function App() {
           </div>
         )}
 
+        {/* EMAIL HUB (MULTI-ACCOUNT) */}
+        {section === 'email' && (
+          <EmailHub
+            onNotify={notify}
+            onAskSanad={(prompt) => {
+              setSection('chat');
+              sendChat(prompt);
+            }}
+          />
+        )}
+
+        {/* JOBS & CV HUB */}
+        {section === 'jobs' && (
+          <JobsHub
+            onNotify={notify}
+            onAskSanad={(prompt) => {
+              setSection('chat');
+              sendChat(prompt);
+            }}
+          />
+        )}
+
         {/* PRIVATE BROWSER */}
         {section === 'browser' && (
           <div className="flex-1 overflow-y-auto p-8">
             <div className="max-w-3xl mx-auto space-y-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <h1 className="text-2xl font-semibold">المتصفح المعزول</h1>
-                  <p className="text-sm mt-0.5" style={{ color: 'var(--s-secondary)' }}>ملف منفصل تماماً عن متصفحك الشخصي مع خيار استلام التحكم</p>
+                  <h1 className="text-2xl font-semibold">المتصفح الدائم المعزول</h1>
+                  <p className="text-sm mt-0.5" style={{ color: 'var(--s-secondary)' }}>سجّل الدخول مرة واحدة عبر «استلام التحكم» لتبقى جلسات واتساب ويب وتيليجرام وLinkedIn محفوظة للوكيل.</p>
                 </div>
                 <div className="flex items-center gap-2">
+                  {browserStatus.running && (
+                    <button
+                      onClick={async () => {
+                        const r = await apiFetch<{ ok: boolean }>('/v1/browser/save-state', { method: 'POST' });
+                        notify(r.ok ? 'تم حفظ جلسات تسجيل الدخول بنجاح' : 'تعذر حفظ الجلسة');
+                      }}
+                      className="px-4 py-2 text-xs s-btn-ghost"
+                    >
+                      حفظ الجلسة
+                    </button>
+                  )}
                   {browserStatus.running ? (
-                    <button onClick={async () => { await apiFetch('/v1/browser/stop', { method: 'POST' }); setBrowserFrame(null); notify('تم إيقاف المتصفح'); loadAll(); }} className="px-4 py-2 text-xs s-btn-danger">إيقاف</button>
+                    <button onClick={async () => { await apiFetch('/v1/browser/stop', { method: 'POST' }); setBrowserFrame(null); notify('تم إيقاف المتصفح وحفظ الجلسة'); loadAll(); }} className="px-4 py-2 text-xs s-btn-danger">إيقاف</button>
                   ) : (
-                    <button onClick={async () => { await apiFetch('/v1/browser/start', { method: 'POST' }); notify('تم تشغيل المتصفح'); loadAll(); refreshBrowserFrame(); }} className="px-4 py-2 text-xs s-btn-primary">تشغيل المتصفح</button>
+                    <button onClick={async () => { await apiFetch('/v1/browser/start', { method: 'POST' }); notify('تم تشغيل المتصفح الدائم'); loadAll(); refreshBrowserFrame(); }} className="px-4 py-2 text-xs s-btn-primary">تشغيل المتصفح</button>
                   )}
                 </div>
+              </div>
+
+              {/* Quick-Connect Services Bar */}
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { label: 'WhatsApp Web', url: 'https://web.whatsapp.com' },
+                  { label: 'Telegram Web', url: 'https://web.telegram.org/k/' },
+                  { label: 'LinkedIn', url: 'https://www.linkedin.com/jobs/' },
+                  { label: 'Gmail', url: 'https://mail.google.com' },
+                  { label: 'Outlook', url: 'https://outlook.live.com/mail/' },
+                  { label: 'جدارات', url: 'https://jadarat.sa' },
+                ].map((qLink) => (
+                  <button
+                    key={qLink.label}
+                    onClick={async () => {
+                      setBrowserUrl(qLink.url);
+                      try {
+                        await apiFetch('/v1/browser/navigate', { method: 'POST', body: JSON.stringify({ url: qLink.url }) });
+                        notify(`تم فتح ${qLink.label}`);
+                        refreshBrowserFrame();
+                        loadAll();
+                      } catch (e: any) {
+                        notify(e.message || `تعذر فتح ${qLink.label}`);
+                      }
+                    }}
+                    className="px-3.5 py-1.5 text-xs s-btn-ghost"
+                  >
+                    {qLink.label}
+                  </button>
+                ))}
               </div>
 
               <div className="s-card p-5 space-y-4">
