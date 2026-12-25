@@ -197,7 +197,7 @@ async def delete_conversation(
         actor=f"user:{actor}",
         event="conversation_deleted",
         ref_id=conv_id,
-        details={"messages": res.rowcount or 0},
+        details={"messages": int(getattr(res, "rowcount", 0) or 0)},
     )
     await session.commit()
     return {"status": "deleted", "id": conv_id}
@@ -218,7 +218,7 @@ async def bulk_delete_conversations(
     if req.delete_all:
         res_m = await session.execute(delete(ChatMessage))
         res_c = await session.execute(delete(Conversation))
-        deleted_count = res_c.rowcount or 0
+        deleted_count = int(getattr(res_c, "rowcount", 0) or 0)
     else:
         clean_ids = [i.strip() for i in req.ids if i and i.strip()]
         if not clean_ids:
@@ -227,7 +227,7 @@ async def bulk_delete_conversations(
             delete(ChatMessage).where(ChatMessage.conversation_id.in_(clean_ids))
         )
         res_c = await session.execute(delete(Conversation).where(Conversation.id.in_(clean_ids)))
-        deleted_count = res_c.rowcount or 0
+        deleted_count = int(getattr(res_c, "rowcount", 0) or 0)
 
     await append_audit_log(
         session=session,
@@ -235,7 +235,7 @@ async def bulk_delete_conversations(
         event="conversations_bulk_deleted",
         details={
             "conversations": deleted_count,
-            "messages": res_m.rowcount or 0,
+            "messages": int(getattr(res_m, "rowcount", 0) or 0),
             "all": req.delete_all,
         },
     )

@@ -75,7 +75,8 @@ async def load_cv_profile(session: AsyncSession) -> dict[str, Any]:
             "cv_text": "",
         }
     try:
-        return json.loads(row.value_json)
+        parsed = json.loads(row.value_json)
+        return parsed if isinstance(parsed, dict) else {}
     except Exception:  # noqa: BLE001
         return {
             "full_name": "",
@@ -151,9 +152,8 @@ async def search_live_jobs_and_news(
         eff_query = " ".join(cv["target_titles"][:2])
     if not eff_query:
         eff_query = "وظائف تقنية" if news_only else "Software Engineer"
-    eff_loc = location.strip() or (
-        cv.get("locations")[0] if cv.get("locations") else "Saudi Arabia"
-    )
+    cv_locs = cv.get("locations") or []
+    eff_loc = location.strip() or (str(cv_locs[0]) if cv_locs else "Saudi Arabia")
 
     items: list[dict[str, Any]] = []
     headers = {

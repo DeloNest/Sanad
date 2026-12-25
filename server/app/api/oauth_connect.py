@@ -61,7 +61,8 @@ async def _get_setting(session: AsyncSession, key: str) -> dict[str, Any]:
     if not row or not row.value_json:
         return {}
     try:
-        return json.loads(row.value_json)
+        parsed = json.loads(row.value_json)
+        return parsed if isinstance(parsed, dict) else {}
     except Exception:  # noqa: BLE001
         return {}
 

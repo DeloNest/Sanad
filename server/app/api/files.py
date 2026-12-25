@@ -96,7 +96,7 @@ async def upload_file(
         try:
             import io
 
-            from docx import Document  # type: ignore[import-untyped]
+            from docx import Document
 
             doc = Document(io.BytesIO(content))
             extracted_text = "\n".join(p.text for p in doc.paragraphs if p.text.strip())[:8000]
@@ -122,7 +122,7 @@ async def upload_file(
         try:
             import io
 
-            from pptx import Presentation  # type: ignore[import-untyped]
+            from pptx import Presentation
 
             prs = Presentation(io.BytesIO(content))
             slides_txt: list[str] = []

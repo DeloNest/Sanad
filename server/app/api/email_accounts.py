@@ -189,7 +189,7 @@ def _imap_fetch_sync(
         conn.login(acc["email"], password)
         conn.select("INBOX", readonly=True)
         criteria = "UNSEEN" if unread_only else "ALL"
-        _, data = conn.uid("search", None, criteria)
+        _, data = conn.uid("search", criteria)
         uids = data[0].split() if data and data[0] else []
         # جلب أحدث الرسائل أولاً (نفحص عدداً أكبر قليلاً عند البحث النصي العربي)
         scan_limit = max(limit * 4, 40) if query else limit
@@ -245,7 +245,7 @@ def _imap_read_one_sync(acc: dict[str, Any], password: str, uid: str) -> dict[st
     try:
         conn.login(acc["email"], password)
         conn.select("INBOX", readonly=True)
-        _, msg_data = conn.uid("fetch", uid.encode(), "(RFC822)")
+        _, msg_data = conn.uid("fetch", uid, "(RFC822)")
         raw = b""
         for part in msg_data or []:
             if isinstance(part, tuple):

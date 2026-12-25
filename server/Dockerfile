@@ -29,6 +29,13 @@ LABEL org.opencontainers.image.title="Sanad" \
       io.casaos.icon="https://raw.githubusercontent.com/DeloNest/Sanad/main/web/public/icon-512.png"
 WORKDIR /app
 
+# مكتبات النظام الأساسية اللازمة لتشغيل محرك Playwright Node داخل حاوية python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libatomic1 \
+    libstdc++6 \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN groupadd -g 10001 secretary && \
     useradd -u 10001 -g secretary -s /bin/false -m secretary && \
     mkdir -p /data /exports /tmp /web/dist && \
@@ -42,11 +49,17 @@ COPY server/alembic /app/alembic/
 COPY server/config /app/config/
 
 ENV PATH="/app/.venv/bin:$PATH"
+ENV HOME="/tmp"
 ENV PYTHONUNBUFFERED=1
 ENV EMBEDDED_WORKER=true
 ENV AUTO_INIT_DB=true
 
 USER 10001:10001
 
+# فحص ذاتي إلزامي وقت البناء للتأكد من أن محرك Playwright يعمل بلا أخطاء WriteUnixTransport على amd64 و arm64
+RUN python -c "import asyncio; from playwright.async_api import async_playwright; \
+    async def _check(): p = await async_playwright().start(); await p.stop(); \
+    asyncio.run(_check()); print('Playwright driver self-test OK')"
+
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--loop", "asyncio"]

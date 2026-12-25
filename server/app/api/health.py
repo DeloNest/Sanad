@@ -18,7 +18,7 @@ from app.db.base import get_db_session
 router = APIRouter(tags=["health"])
 
 
-APP_VERSION = "3.1.1"
+APP_VERSION = "3.1.2"
 GITHUB_REPO = "DeloNest/Sanad"
 
 
@@ -82,7 +82,8 @@ async def apply_windows_update(
         )
 
     info = await check_for_updates()
-    assets = info.get("assets") or []
+    raw_assets = info.get("assets")
+    assets = raw_assets if isinstance(raw_assets, list) else []
     prefix = "SanadDesktopSetup-" if variant == "desktop" else "SanadServerSetup-"
     target_url = ""
     target_name = ""

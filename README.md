@@ -69,7 +69,7 @@ Multi-architecture image published to GitHub Container Registry (`ghcr.io/delone
        image: ghcr.io/delonest/sanad-core:latest
        labels:
          - "com.centurylinklabs.watchtower.enable=true"
-       command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+       command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--loop", "asyncio"]
        environment:
          APP_ENV: "prod"
          DATABASE_URL: "sqlite+aiosqlite:////data/sanad.db"

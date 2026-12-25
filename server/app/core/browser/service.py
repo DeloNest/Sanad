@@ -111,8 +111,11 @@ class SanadBrowserService:
         self.recording: bool = False
         self.recorded_steps: list[dict[str, Any]] = []
         self._playwright: Any = None
+        self._browser: Any = None
         self._context: Any = None
         self._page: Any = None
+        self._native_signin_proc: Any = None
+        self._lock = asyncio.Lock()
 
     @staticmethod
     def _resolve_profile_dir() -> Path:
@@ -158,7 +161,29 @@ class SanadBrowserService:
 
     @property
     def is_running(self) -> bool:
-        return self._page is not None
+        if self._page is None:
+            return False
+        try:
+            return not bool(self._page.is_closed())
+        except Exception:  # noqa: BLE001
+            return False
+
+    async def _force_reset(self) -> None:
+        """تنظيف كامل لمقابض Playwright الميتة أو المغلقة لمنع أخطاء WriteUnixTransport."""
+        ctx, brw, pw = self._context, self._browser, self._playwright
+        self._page = None
+        self._context = None
+        self._browser = None
+        self._playwright = None
+        if ctx is not None:
+            with contextlib.suppress(Exception):
+                await ctx.close()
+        if brw is not None:
+            with contextlib.suppress(Exception):
+                await brw.close()
+        if pw is not None:
+            with contextlib.suppress(Exception):
+                await pw.stop()
 
     async def _log_step(self, actor: str, action: str, url: str, detail: str = "") -> None:
         with contextlib.suppress(Exception):
@@ -176,113 +201,126 @@ class SanadBrowserService:
                 await session.commit()
 
     async def start(self) -> dict[str, Any]:
-        """تشغيل متصفح Chromium في الخلفية بملف دائم منفصل."""
-        if self._page is not None:
+        """تشغيل متصفح Chromium في الخلفية بملف دائم منفصل مع حماية كاملة من تلف قناة الاتصال."""
+        async with self._lock:
+            if self.is_running:
+                try:
+                    return {"running": True, "url": self._page.url}
+                except Exception:  # noqa: BLE001
+                    await self._force_reset()
+            elif (
+                self._playwright is not None
+                or self._context is not None
+                or self._browser is not None
+            ):
+                await self._force_reset()
+
+            try:
+                from playwright.async_api import async_playwright
+            except ImportError as e:
+                raise RuntimeError(
+                    "مكتبة Playwright غير مثبتة بعد. ثبّتها عبر: uv add playwright && playwright install chromium"
+                ) from e
+
+            self.profile_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                self._playwright = await async_playwright().start()
+            except Exception as exc:  # noqa: BLE001
+                await self._force_reset()
+                raise RuntimeError(f"تعذر تشغيل محرك Playwright على الخادم: {exc}") from exc
+
+            ws_endpoint = os.environ.get("BROWSER_WS_ENDPOINT", "").strip()
+            if ws_endpoint:
+                try:
+                    self._browser = await self._playwright.chromium.connect(
+                        ws_endpoint, timeout=15000
+                    )
+                    ctx_kwargs: dict[str, Any] = {
+                        "viewport": {"width": 1280, "height": 800},
+                        "locale": "ar-SA",
+                        "timezone_id": "Asia/Riyadh",
+                        "user_agent": (
+                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                        ),
+                    }
+                    if self.storage_state_path.is_file():
+                        ctx_kwargs["storage_state"] = str(self.storage_state_path)
+                    self._context = await self._browser.new_context(**ctx_kwargs)
+                except Exception as exc:  # noqa: BLE001
+                    await self._force_reset()
+                    raise RuntimeError(
+                        f"تعذر الاتصال بحاوية متصفح سند ({ws_endpoint}). "
+                        "تأكد أن خدمة browser في docker-compose.yml تعمل بصورة mcr.microsoft.com/playwright:v1.66.0-noble. "
+                        f"التفاصيل: {exc}"
+                    ) from exc
+            else:
+                launch_kwargs: dict[str, Any] = {
+                    "user_data_dir": str(self.profile_dir.resolve()),
+                    "headless": True,
+                    "viewport": {"width": 1280, "height": 800},
+                    "locale": "ar-SA",
+                    "timezone_id": "Asia/Riyadh",
+                    "args": ["--disable-blink-features=AutomationControlled"],
+                    "user_agent": (
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                    ),
+                }
+                native_exe = self._find_windows_browser_exe() if sys.platform == "win32" else None
+                attempts: list[dict[str, Any]] = []
+                if native_exe:
+                    kw_native = dict(launch_kwargs)
+                    kw_native["executable_path"] = native_exe
+                    attempts.append(kw_native)
+                if sys.platform == "win32":
+                    for ch in ("msedge", "chrome"):
+                        kw_ch = dict(launch_kwargs)
+                        kw_ch["channel"] = ch
+                        attempts.append(kw_ch)
+                attempts.append(dict(launch_kwargs))
+
+                last_err: Exception | None = None
+                for kw in attempts:
+                    try:
+                        self._context = await self._playwright.chromium.launch_persistent_context(
+                            **kw
+                        )
+                        last_err = None
+                        break
+                    except Exception as exc:  # noqa: BLE001
+                        last_err = exc
+                if last_err is not None:
+                    await self._force_reset()
+                    raise last_err
+
+            self._page = (
+                self._context.pages[0] if self._context.pages else await self._context.new_page()
+            )
+
+            async def _route_guard(route: Any) -> None:
+                ok, _ = validate_outbound_url(
+                    route.request.url,
+                    allowlist=self.allowlist or None,
+                    allow_local_llm=False,
+                )
+                if not ok:
+                    await route.abort("blockedbyclient")
+                else:
+                    await route.continue_()
+
+            await self._page.route("**/*", _route_guard)
+            await self._log_step("system", "browser_started", "about:blank")
             return {"running": True, "url": self._page.url}
 
-        try:
-            from playwright.async_api import async_playwright  # type: ignore[import-not-found]
-        except ImportError as e:
-            raise RuntimeError(
-                "مكتبة Playwright غير مثبتة بعد. ثبّتها عبر: uv add playwright && playwright install chromium"
-            ) from e
-
-        self.profile_dir.mkdir(parents=True, exist_ok=True)
-        self._playwright = await async_playwright().start()
-        ws_endpoint = os.environ.get("BROWSER_WS_ENDPOINT", "").strip()
-        if ws_endpoint:
-            try:
-                browser = await self._playwright.chromium.connect(ws_endpoint, timeout=15000)
-            except Exception as exc:  # noqa: BLE001
-                with contextlib.suppress(Exception):
-                    await self._playwright.stop()
-                self._playwright = None
-                raise RuntimeError(
-                    f"تعذر الاتصال بحاوية متصفح سند ({ws_endpoint}). "
-                    "تأكد أن خدمة browser في docker-compose.yml تعمل وبنفس إصدار Playwright (v1.66.0-noble). "
-                    f"التفاصيل: {exc}"
-                ) from exc
-            ctx_kwargs: dict[str, Any] = {
-                "viewport": {"width": 1280, "height": 800},
-                "locale": "ar-SA",
-                "timezone_id": "Asia/Riyadh",
-                "user_agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                ),
-            }
-            if self.storage_state_path.is_file():
-                ctx_kwargs["storage_state"] = str(self.storage_state_path)
-            self._context = await browser.new_context(**ctx_kwargs)
-        else:
-            launch_kwargs: dict[str, Any] = {
-                "user_data_dir": str(self.profile_dir.resolve()),
-                "headless": True,
-                "viewport": {"width": 1280, "height": 800},
-                "locale": "ar-SA",
-                "timezone_id": "Asia/Riyadh",
-                "args": ["--disable-blink-features=AutomationControlled"],
-                "user_agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                ),
-            }
-            # على ويندوز: استخدام نفس المتصفح الحقيقي (Brave/Chrome/Edge) الذي سجّل فيه المستخدم لضمان قراءة نفس الكوكيز المشفّرة
-            native_exe = self._find_windows_browser_exe() if sys.platform == "win32" else None
-            attempts: list[dict[str, Any]] = []
-            if native_exe:
-                kw_native = dict(launch_kwargs)
-                kw_native["executable_path"] = native_exe
-                attempts.append(kw_native)
-            if sys.platform == "win32":
-                for ch in ("msedge", "chrome"):
-                    kw_ch = dict(launch_kwargs)
-                    kw_ch["channel"] = ch
-                    attempts.append(kw_ch)
-            attempts.append(dict(launch_kwargs))
-
-            last_err: Exception | None = None
-            for kw in attempts:
-                try:
-                    self._context = await self._playwright.chromium.launch_persistent_context(**kw)
-                    last_err = None
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    last_err = exc
-            if last_err is not None:
-                raise last_err
-        self._page = (
-            self._context.pages[0] if self._context.pages else await self._context.new_page()
-        )
-
-        # حجب طلبات الشبكة الداخلية على مستوى كل طلب داخل الصفحة (SSRF Defense-in-Depth)
-        async def _route_guard(route: Any) -> None:
-            ok, _ = validate_outbound_url(
-                route.request.url,
-                allowlist=self.allowlist or None,
-                allow_local_llm=False,
-            )
-            if not ok:
-                await route.abort("blockedbyclient")
-            else:
-                await route.continue_()
-
-        await self._page.route("**/*", _route_guard)
-        await self._log_step("system", "browser_started", "about:blank")
-        return {"running": True, "url": self._page.url}
-
     async def stop(self) -> None:
-        if self._context is not None:
-            await self.save_session_state()
-            await self._context.close()
-            self._context = None
-            self._page = None
-        if self._playwright is not None:
-            await self._playwright.stop()
-            self._playwright = None
+        async with self._lock:
+            if self._context is not None:
+                await self.save_session_state()
+            await self._force_reset()
 
     async def navigate(self, url: str, actor: str = "agent") -> dict[str, Any]:
-        """الانتقال إلى رابط بعد التحقق الصارم من القائمة المسموحة وحجب الشبكة الداخلية."""
+        """الانتقال إلى رابط بعد التحقق الصارم من القائمة المسموحة وحجب الشبكة الداخلية مع استعادة تلقائية عند انقطاع القناة."""
         ok, reason = validate_outbound_url(
             url,
             allowlist=self.allowlist or None,
@@ -292,12 +330,32 @@ class SanadBrowserService:
             await self._log_step(actor, "navigate_blocked", url, reason)
             raise PermissionError(reason)
 
-        if self._page is None:
-            await self.start()
+        title = ""
+        for attempt in range(2):
+            if not self.is_running:
+                await self.start()
+            assert self._page is not None
+            try:
+                await self._page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                title = await self._page.title()
+                break
+            except Exception as exc:  # noqa: BLE001
+                err_low = str(exc).lower()
+                if attempt == 0 and any(
+                    k in err_low
+                    for k in (
+                        "handler is closed",
+                        "writeunixtransport",
+                        "target closed",
+                        "connection closed",
+                        "browser has been closed",
+                    )
+                ):
+                    await self._force_reset()
+                    continue
+                raise
 
         assert self._page is not None
-        await self._page.goto(url, wait_until="domcontentloaded", timeout=25000)
-        title = await self._page.title()
         await self._log_step(actor, "navigate", self._page.url, title)
         if self.recording and actor == "human_takeover":
             self.recorded_steps.append({"action": "navigate", "url": self._page.url})
@@ -751,7 +809,7 @@ class SanadBrowserService:
                                 root, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}"
                             ) as k,
                         ):
-                            val, _ = winreg.QueryValueEx(k, None)
+                            val, _ = winreg.QueryValueEx(k, "")
                             if val and Path(val).is_file():
                                 return str(val)
 
@@ -822,7 +880,7 @@ class SanadBrowserService:
                     "message": f"تم فتح متصفح {Path(native_exe).stem} الرسمي على صفحة {svc['name']}. سجّل دخولك ثم اضغط «تم تسجيل الدخول — حفظ الجلسة».",
                 }
 
-            from playwright.async_api import async_playwright  # type: ignore[import-not-found]
+            from playwright.async_api import async_playwright
 
             self._playwright = await async_playwright().start()
             self._context = await self._playwright.chromium.launch_persistent_context(

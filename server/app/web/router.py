@@ -292,7 +292,7 @@ async def update_web_models(
                         or old_keys_by_url.get(bu)
                     )
                 else:
-                    e.api_key = e.api_key.strip()
+                    e.api_key = (e.api_key or "").strip()
                 sig = (bu, e.model)
                 if sig not in seen:
                     seen.add(sig)

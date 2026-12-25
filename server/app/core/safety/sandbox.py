@@ -164,6 +164,11 @@ class SecretVault:
         return decrypt_data(row.value_enc)
 
     @staticmethod
+    async def get_secret(session: AsyncSession, name: str) -> str | None:
+        """اسم مختصر مرادف لـ resolve_for_executor لاستخدامه داخل طبقة التنفيذ الموثوقة فقط."""
+        return await SecretVault.resolve_for_executor(session, name)
+
+    @staticmethod
     async def list_secret_names(session: AsyncSession) -> list[dict[str, str]]:
         """عرض أسماء الأسرار فقط دون كشف قيمها أبداً."""
         res = await session.execute(select(EncryptedSecret).order_by(EncryptedSecret.name.asc()))
