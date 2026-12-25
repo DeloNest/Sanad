@@ -285,6 +285,13 @@ class SanadWebSocketClient(
         return sendEnvelope("user_message", payload)
     }
 
+    fun sendCancel(taskId: String? = null): Boolean {
+        val payload = JSONObject().apply {
+            if (!taskId.isNullOrBlank()) put("task_id", taskId)
+        }
+        return sendEnvelope("cancel", payload)
+    }
+
     fun sendActionDecision(
         actionId: String,
         version: Int,

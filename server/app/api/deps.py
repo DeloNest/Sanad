@@ -80,4 +80,8 @@ async def get_authenticated_actor(
     if credentials and credentials.scheme.lower() == "bearer":
         device = await get_current_device(credentials=credentials, session=session)
         return device.id
-    return require_web_auth(request)
+    return await require_web_auth(
+        authorization=request.headers.get("authorization"),
+        sanad_session=request.cookies.get("sanad_session"),
+        session=session,
+    )

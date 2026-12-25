@@ -97,15 +97,17 @@ function InlineSignInCard({
   onNotify?: (msg: string) => void;
 }) {
   const [stage, setStage] = useState<'idle' | 'waiting' | 'done'>(connected ? 'done' : 'idle');
+  const [signinMode, setSigninMode] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const effectiveStage = stage === 'done' || connected ? 'done' : stage;
 
   async function start() {
     setBusy(true);
     try {
-      const res = await apiFetch<{ message?: string }>(`/v1/browser/services/${payload.service_id}/signin`, {
+      const res = await apiFetch<{ message?: string; mode?: string }>(`/v1/browser/services/${payload.service_id}/signin`, {
         method: 'POST',
       });
+      setSigninMode(res.mode || '');
       setStage('waiting');
       onNotify?.(res.message || `تم فتح صفحة تسجيل الدخول لـ ${payload.service_name}`);
     } catch (e: any) {
@@ -148,9 +150,21 @@ function InlineSignInCard({
         </Button>
       )}
       {effectiveStage === 'waiting' && (
-        <Button disabled={busy} onClick={completeAndResume} className="w-full" size="sm">
-          {busy ? 'جاري الحفظ والإكمال...' : 'تم تسجيل الدخول — أكمل طلبي تلقائياً'}
-        </Button>
+        <div className="space-y-3">
+          {signinMode === 'embedded_stream' && (
+            <InlineMiniBrowserCard
+              payload={{
+                url: '',
+                title: `تسجيل الدخول — ${payload.service_name}`,
+                reason: 'سجّل دخولك أو امسح رمز QR هنا ثم اضغط حفظ وإكمال الطلب',
+              }}
+              onNotify={onNotify}
+            />
+          )}
+          <Button disabled={busy} onClick={completeAndResume} className="w-full" size="sm">
+            {busy ? 'جاري الحفظ والإكمال...' : 'تم تسجيل الدخول — أكمل طلبي تلقائياً'}
+          </Button>
+        </div>
       )}
       {effectiveStage === 'done' && (
         <div className="text-xs" style={{ color: 'var(--s-success)' }}>
@@ -163,7 +177,7 @@ function InlineSignInCard({
   );
 }
 
-function InlineMiniBrowserCard({
+export function InlineMiniBrowserCard({
   payload,
   onNotify,
 }: {

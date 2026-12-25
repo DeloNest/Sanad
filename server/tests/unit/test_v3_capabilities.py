@@ -123,3 +123,55 @@ async def test_web_cookie_file_upload_no_401() -> None:
             assert "Hello Sanad v3.1" in (data.get("extracted_text") or "")
     finally:
         app.dependency_overrides.clear()
+
+
+def test_playwright_locked_for_docker_and_diagnostics() -> None:
+    """التحقق من أن playwright موجود في uv.lock كي يُثبّت داخل Docker (uv sync --frozen)."""
+    from pathlib import Path
+
+    from app.core.browser.service import browser_service
+
+    lock_path = Path(__file__).resolve().parents[2] / "uv.lock"
+    assert lock_path.is_file()
+    lock_txt = lock_path.read_text(encoding="utf-8")
+    assert 'name = "playwright"' in lock_txt
+
+    diag = browser_service.get_runtime_diagnostics()
+    assert diag["playwright_installed"] is True
+
+
+@pytest.mark.asyncio
+async def test_android_context_includes_live_host_and_browser_state() -> None:
+    """التأكد من أن محادثة أندرويد تحصل على نفس لقطة الحالة الحية للخادم والمتصفح."""
+    from app.core.agent.context import assemble_agent_context
+    from app.db.base import async_session_factory
+
+    async with async_session_factory() as session:
+        msgs = await assemble_agent_context(
+            user_query="أرسل رسالة واتساب",
+            device_id="dev_android_test",
+            session=session,
+        )
+    sys_prompt = msgs[0]["content"]
+    assert "تطبيق الجوال (أندرويد)" in sys_prompt
+    assert "لقطة الحالة الحيّة الكاملة لنظام سند" in sys_prompt
+    assert "حالة المنصة:" in sys_prompt
+
+
+@pytest.mark.asyncio
+async def test_get_authenticated_actor_real_web_cookie() -> None:
+    """التحقق الفعلي من get_authenticated_actor بكوكي جلسة ويب حقيقي بدون dependency_override."""
+    from app.core.crypto import mint_jwt_access_token
+
+    token, _ = mint_jwt_access_token(device_id="web_owner")
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        cookies={"sanad_session": token},
+    ) as c:
+        res = await c.post(
+            "/v1/files/upload",
+            files={"file": ("cookie_check.txt", b"Verified cookie auth", "text/plain")},
+        )
+        assert res.status_code == 201
+        assert "Verified cookie auth" in (res.json().get("extracted_text") or "")

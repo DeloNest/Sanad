@@ -47,12 +47,16 @@ class LiveInteractRequest(BaseModel):
 async def browser_status(
     _actor: str = Depends(require_web_auth),
 ) -> dict[str, Any]:
+    diag = browser_service.get_runtime_diagnostics()
     return {
         "running": browser_service.is_running,
         "human_control": browser_service.human_control,
         "recording": browser_service.recording,
         "recorded_steps_count": len(browser_service.recorded_steps),
         "allowlist": browser_service.allowlist,
+        "playwright_installed": diag["playwright_installed"],
+        "ws_endpoint": diag["ws_endpoint"],
+        "has_saved_state": diag["has_saved_state"],
     }
 
 

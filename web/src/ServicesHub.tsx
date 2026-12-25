@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { CheckCircle2, ExternalLink, LogIn, Mail, MessageSquare, Unlink, X } from 'lucide-react';
 import { apiFetch } from './api';
 import EmailHub from './EmailHub';
+import { InlineMiniBrowserCard } from './MessageContent';
 
 interface ServiceItem {
   id: string;
@@ -95,6 +96,7 @@ export default function ServicesHub({ onNotify, onAskSanad, onOpenBrowser }: Pro
   const [oauthClientSecret, setOauthClientSecret] = useState('');
   const [selected, setSelected] = useState<ServiceItem | null>(null);
   const [signinPending, setSigninPending] = useState<string | null>(null);
+  const [signinMode, setSigninMode] = useState<string>('');
   const [busy, setBusy] = useState(false);
 
   const loadServices = useCallback(async () => {
@@ -142,11 +144,9 @@ export default function ServicesHub({ onNotify, onAskSanad, onOpenBrowser }: Pro
         `/v1/browser/services/${svc.id}/signin`,
         { method: 'POST' }
       );
+      setSigninMode(res.mode || '');
       setSigninPending(svc.id);
       onNotify(res.message);
-      if (res.mode === 'embedded_stream') {
-        onOpenBrowser();
-      }
     } catch (e: any) {
       onNotify(e.message || `تعذر فتح صفحة تسجيل الدخول لـ ${svc.name}`);
     } finally {
@@ -159,6 +159,7 @@ export default function ServicesHub({ onNotify, onAskSanad, onOpenBrowser }: Pro
     try {
       await apiFetch(`/v1/browser/services/${svc.id}/complete`, { method: 'POST' });
       setSigninPending(null);
+      setSigninMode('');
       onNotify(`تم ربط وحفظ جلسة ${svc.name} بنجاح!`);
       await loadServices();
     } catch (e: any) {
@@ -273,7 +274,9 @@ export default function ServicesHub({ onNotify, onAskSanad, onOpenBrowser }: Pro
           onClick={() => { if (!busy) setSelected(null); }}
         >
           <div
-            className="s-card p-6 max-w-md w-full space-y-5"
+            className={`s-card p-6 w-full space-y-5 max-h-[92vh] overflow-y-auto ${
+              signinPending === selected.id && signinMode === 'embedded_stream' ? 'max-w-3xl' : 'max-w-md'
+            }`}
             style={{ boxShadow: 'var(--shadow-lg)' }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -305,8 +308,18 @@ export default function ServicesHub({ onNotify, onAskSanad, onOpenBrowser }: Pro
 
             {signinPending === selected.id ? (
               <div className="space-y-3">
+                {signinMode === 'embedded_stream' && (
+                  <InlineMiniBrowserCard
+                    payload={{
+                      url: selected.login_url,
+                      title: `تسجيل الدخول — ${selected.name}`,
+                      reason: 'انقر أو اكتب أو امسح رمز QR داخل هذه النافذة ثم اضغط «تم تسجيل الدخول — حفظ الجلسة»',
+                    }}
+                    onNotify={onNotify}
+                  />
+                )}
                 <div className="p-3 rounded-xl text-xs" style={{ background: 'var(--s-success-bg)', color: 'var(--s-success)' }}>
-                  بعد إكمال تسجيل الدخول في النافذة المفتوحة، اضغط الزر أدناه لحفظ الجلسة وتفعيلها للوكيل.
+                  بعد إكمال تسجيل الدخول، اضغط الزر أدناه لحفظ الجلسة وتفعيلها للوكيل.
                 </div>
                 <Button
                   className="w-full"

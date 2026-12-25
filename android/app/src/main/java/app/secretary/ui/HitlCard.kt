@@ -27,6 +27,7 @@ import app.secretary.ui.theme.StatusWarning
 fun HitlCard(
     actionRequest: ServerWsEvent.ActionRequest,
     currentStatus: String? = null,
+    statusDetail: String? = null,
     onApprove: (actionId: String, version: Int, argsHash: String, editedText: String?) -> Unit,
     onReject: (actionId: String, version: Int, argsHash: String) -> Unit,
     modifier: Modifier = Modifier
@@ -224,7 +225,29 @@ fun HitlCard(
                 }
             }
 
-            // 5. شريط أزرار اتخاذ القرار
+            // 5. نتيجة التنفيذ أو سبب الفشل (لا فشل صامت)
+            if (!isPending && !statusDetail.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val detailColor = if (statusText == "FAILED" || statusText == "REJECTED") {
+                    StatusCritical
+                } else {
+                    StatusSuccess
+                }
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = detailColor.copy(alpha = 0.10f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = statusDetail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = detailColor,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            // 6. شريط أزرار اتخاذ القرار
             if (isPending) {
                 Spacer(modifier = Modifier.height(16.dp))
                 Row(

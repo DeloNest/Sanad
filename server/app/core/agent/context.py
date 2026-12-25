@@ -67,18 +67,21 @@ async def assemble_agent_context(
         timezone=settings.timezone,
     )
 
-    # حقن حالة سند الحيّة الكاملة (Sanad Live State Snapshot) ليكون الوكيل متصلاً بكل أجزاء المنصة لا بالمحادثة فقط
+    # حقن حالة سند الحيّة الكاملة (Sanad Live State Snapshot) بشكل معزول لكل مكوّن كي لا يُسقط أي خطأ بقية السياق
+    from sqlalchemy import func
+
+    from app.core.safety.logging_filter import logger
+    from app.db.models import Action, Device, Job
+
+    ctx_lines: list[str] = []
+    client_channel = (
+        "تطبيق الجوال (أندرويد)" if device_id != "web_owner" else "واجهة الويب/سطح المكتب"
+    )
+    ctx_lines.append(
+        f"- القناة الحالية للمستخدم: {client_channel} (تشارك نفس الخادم والذاكرة والمتصفح والخدمات المسجّلة بالكامل)."
+    )
+
     try:
-        from sqlalchemy import func
-
-        from app.api.email_accounts import load_email_accounts
-        from app.api.jobs import load_cv_profile
-        from app.core.browser.service import browser_service
-        from app.db.models import Action, Device, Job
-
-        connected_svcs = [s for s in browser_service.list_services_status() if s.get("connected")]
-        email_accs = await load_email_accounts(session)
-        cv_prof = await load_cv_profile(session)
         pending_approvals = (
             await session.scalar(
                 select(func.count(Action.id)).where(Action.status == "PENDING_APPROVAL")
@@ -92,39 +95,68 @@ async def assemble_agent_context(
             await session.scalar(select(func.count(Device.id)).where(Device.revoked_at.is_(None)))
             or 0
         )
+        recent_events_count = await session.scalar(select(func.count(Event.id))) or 0
+        ctx_lines.append(
+            f"- حالة المنصة: موافقات معلّقة={pending_approvals} | مهام مجدولة={active_jobs} "
+            f"| أجهزة جوال مرتبطة={paired_devices} | أحداث/إشعارات متزامنة={recent_events_count}"
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("context_db_stats_failed", error=str(exc))
 
-        ctx_lines: list[str] = [
-            f"- حالة المنصة: موافقات معلّقة={pending_approvals} | مهام مجدولة={active_jobs} | أجهزة جوال مرتبطة={paired_devices}"
-        ]
-        if connected_svcs:
+    try:
+        from app.core.browser.service import browser_service
+
+        diag = browser_service.get_runtime_diagnostics()
+        connected_svcs = [s for s in browser_service.list_services_status() if s.get("connected")]
+        if not diag.get("playwright_installed"):
+            ctx_lines.append(
+                "- حالة متصفح سند: مكتبة Playwright غير مثبتة على هذا الخادم؛ أبلغ المستخدم بوضوح إذا طلب استخدام المتصفح."
+            )
+        elif connected_svcs:
             svc_desc = "، ".join(f"{s['name']} ({s['home_url']})" for s in connected_svcs)
             ctx_lines.append(
-                f"- الخدمات المسجّلة في متصفح سند الدائم: {svc_desc} (افتحها واقرأها مباشرة بـ browser_open و browser_read)."
+                f"- الخدمات المسجّلة في متصفح سند الدائم: {svc_desc} (افتحها واقرأها مباشرة بـ browser_open و browser_read، ولإرسال رسالة واتساب/تيليجرام استخدم browser_send_message)."
             )
         else:
-            ctx_lines.append("- لا توجد خدمات متصفح مسجلة بعد.")
+            ws_note = f" (متصل بحاوية {diag['ws_endpoint']})" if diag.get("ws_endpoint") else ""
+            ctx_lines.append(
+                f"- متصفح سند جاهز{ws_note}، ولا توجد خدمات مسجّلة الدخول بعد على هذا الخادم (يمكنك عرض بطاقة تسجيل الدخول عبر request_service_signin أو المتصفح المصغّر عبر browser_show_live)."
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("context_browser_snapshot_failed", error=str(exc))
 
+    try:
+        from app.api.email_accounts import load_email_accounts
+
+        email_accs = await load_email_accounts(session)
         if email_accs:
             eml_desc = "، ".join(f"{a['label']} <{a['email']}>" for a in email_accs)
             ctx_lines.append(
                 f"- حسابات البريد المباشرة (IMAP/SMTP): {eml_desc} (استخدم email_list_recent / email_search / email_send)."
             )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("context_email_snapshot_failed", error=str(exc))
+
+    try:
+        from app.api.jobs import load_cv_profile
+
+        cv_prof = await load_cv_profile(session)
         if cv_prof.get("target_titles") or cv_prof.get("skills") or cv_prof.get("cv_text"):
             titles = "، ".join(cv_prof.get("target_titles") or [])
             skills = "، ".join((cv_prof.get("skills") or [])[:8])
             ctx_lines.append(
                 f"- السيرة الذاتية محفوظة: المسميات ({titles}) | المهارات ({skills}) (استخدم jobs_search / jobs_news / linkedin_apply_assist)."
             )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("context_cv_snapshot_failed", error=str(exc))
 
-        ctx_lines.append(
-            "- قاعدة ذهبية لتجربة المستخدم: لا تماطل ولا تطلب من المستخدم الذهاب لصفحة أخرى أو تكرار طلبه. "
-            "إذا طلب إرسال بريد أو رسالة أو إعادة إرسالها، استدعِ الأداة (email_send / browser_send_message / propose_reply) مباشرة فوراً لتظهر له بطاقة الاعتماد في المحادثة (ولا تقل 'بالبصمة' أو 'على الجوال'). "
-            "وإذا احتجت تسجيل دخول المستخدم في خدمة غير متصلة (مثل linkedin أو whatsapp أو microsoft أو adobe)، استدعِ أداة request_service_signin لتظهر له بطاقة تسجيل الدخول داخل المحادثة ويكمل الطلب تلقائياً بعدها."
-        )
+    ctx_lines.append(
+        "- قاعدة ذهبية لتجربة المستخدم: لا تماطل ولا تطلب من المستخدم الذهاب لصفحة أخرى أو تكرار طلبه. "
+        "إذا طلب إرسال بريد أو رسالة أو إعادة إرسالها، استدعِ الأداة (email_send / browser_send_message / propose_reply) مباشرة فوراً لتظهر له بطاقة الاعتماد في المحادثة. "
+        "وإذا احتجت تسجيل دخول المستخدم في خدمة غير متصلة (مثل linkedin أو whatsapp أو microsoft أو adobe)، استدعِ أداة request_service_signin أو browser_show_live لتظهر له داخل المحادثة مباشرة."
+    )
 
-        system_content += "\n\nلقطة الحالة الحيّة الكاملة لنظام سند الآن:\n" + "\n".join(ctx_lines)
-    except Exception:  # noqa: BLE001
-        pass
+    system_content += "\n\nلقطة الحالة الحيّة الكاملة لنظام سند الآن:\n" + "\n".join(ctx_lines)
 
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_content}]
 

@@ -133,6 +133,19 @@ async def _handle_action_decision(device_id: str, payload: dict[str, Any]) -> No
                 biometric_ok=biometric_ok,
             )
 
+            detail_msg: str | None = None
+            if target_action.result_json:
+                try:
+                    res_data = json.loads(target_action.result_json)
+                    if isinstance(res_data, dict):
+                        detail_msg = (
+                            res_data.get("error")
+                            or res_data.get("detail")
+                            or res_data.get("message")
+                        )
+                except Exception:  # noqa: BLE001
+                    detail_msg = None
+
             await connection_manager.enqueue_and_send(
                 session=session,
                 device_id=device_id,
@@ -141,8 +154,37 @@ async def _handle_action_decision(device_id: str, payload: dict[str, Any]) -> No
                     "action_id": target_action.id,
                     "version": target_action.version,
                     "status": target_action.status,
+                    "detail": detail_msg,
                 },
             )
+
+            # إشعار نصي واضح داخل نفس المحادثة بعد تنفيذ إجراءات الخادم/المتصفح/البريد (لا فشل صامت)
+            if target_action.executor in ("browser", "email_multi", "telegram_business") and (
+                target_action.status in ("EXECUTED", "FAILED")
+            ):
+                conv_id: str | None = None
+                if target_action.preview_json:
+                    try:
+                        prev = json.loads(target_action.preview_json)
+                        conv_id = prev.get("conversation_id")
+                    except Exception:  # noqa: BLE001
+                        conv_id = None
+                if target_action.status == "EXECUTED":
+                    summary = detail_msg or "تم تنفيذ الإجراء بنجاح."
+                else:
+                    summary = (
+                        f"تعذر تنفيذ الإجراء: {detail_msg or 'حدث خطأ غير متوقع أثناء التنفيذ.'}"
+                    )
+                await connection_manager.enqueue_and_send(
+                    session=session,
+                    device_id=device_id,
+                    msg_type="assistant_message",
+                    payload={
+                        "conversation_id": conv_id,
+                        "text": summary,
+                        "tts_ok": True,
+                    },
+                )
         except Exception as e:
             logger.warning("decision_processing_failed", action_id=action_id, error=str(e))
             await connection_manager.send_json(

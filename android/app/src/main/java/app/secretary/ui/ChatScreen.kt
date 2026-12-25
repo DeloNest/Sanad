@@ -64,7 +64,11 @@ import org.json.JSONObject
 sealed interface ChatItem {
     data class UserMessage(val id: String, val text: String, val ts: String) : ChatItem
     data class AssistantMessage(val id: String, val text: String, val ts: String) : ChatItem
-    data class HitlAction(val request: ServerWsEvent.ActionRequest, val status: String? = null) : ChatItem
+    data class HitlAction(
+        val request: ServerWsEvent.ActionRequest,
+        val status: String? = null,
+        val detail: String? = null
+    ) : ChatItem
     data class BriefingAttachment(val briefingId: String, val title: String, val renderedText: String, val isAcked: Boolean = false) : ChatItem
     data class FileAttachment(val fileId: String, val filename: String, val sizeBytes: Long, val mimeType: String) : ChatItem
 }
@@ -110,8 +114,13 @@ fun ChatScreen(
     val chatItems = remember { mutableStateListOf<ChatItem>() }
     var isLoadingHistory by remember { mutableStateOf(false) }
     var agentStageText by remember { mutableStateOf<String?>(null) }
+    var skipNextHistoryReloadForId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(activeConvId, wsClient) {
+        if (activeConvId != null && activeConvId == skipNextHistoryReloadForId) {
+            skipNextHistoryReloadForId = null
+            return@LaunchedEffect
+        }
         agentStageText = null
         if (activeConvId == null) {
             chatItems.clear()
@@ -183,6 +192,7 @@ fun ChatScreen(
                 is ServerWsEvent.MessageAck -> {
                     val cid = event.conversationId
                     if (!cid.isNullOrBlank() && ConversationStore.activeId.value == null) {
+                        skipNextHistoryReloadForId = cid
                         ConversationStore.setActive(context, cid)
                     }
                     ConversationStore.bump()
@@ -196,6 +206,8 @@ fun ChatScreen(
                         "browser_read" to "جاري قراءة الصفحة...",
                         "browser_interact" to "جاري التفاعل مع الصفحة...",
                         "browser_send_message" to "جاري تجهيز الرسالة...",
+                        "browser_show_live" to "جاري تجهيز المتصفح المصغّر...",
+                        "request_service_signin" to "جاري تجهيز بطاقة تسجيل الدخول...",
                         "web_search" to "جاري البحث في الإنترنت...",
                         "jobs_search" to "جاري البحث عن الوظائف ومطابقتها...",
                         "jobs_news" to "جاري جلب أخبار الوظائف...",
@@ -209,7 +221,7 @@ fun ChatScreen(
                     agentStageText = when (event.stage) {
                         "thinking" -> "جاري التفكير..."
                         "tool_call" -> toolLabels[event.tool] ?: if (!event.tool.isNullOrBlank()) "جاري التنفيذ..." else "جاري العمل..."
-                        "done" -> null
+                        "done", "cancelled" -> null
                         else -> null
                     }
                 }
@@ -217,6 +229,7 @@ fun ChatScreen(
                     agentStageText = null
                     val currentCid = ConversationStore.activeId.value
                     if (event.conversationId != null && currentCid == null) {
+                        skipNextHistoryReloadForId = event.conversationId
                         ConversationStore.setActive(context, event.conversationId)
                     }
                     if (event.conversationId == null || currentCid == null || event.conversationId == currentCid) {
@@ -250,7 +263,7 @@ fun ChatScreen(
                     val idx = chatItems.indexOfFirst { it is ChatItem.HitlAction && it.request.actionId == event.actionId }
                     if (idx != -1) {
                         val cur = chatItems[idx] as ChatItem.HitlAction
-                        chatItems[idx] = cur.copy(status = event.status)
+                        chatItems[idx] = cur.copy(status = event.status, detail = event.detail ?: cur.detail)
                     }
                 }
                 is ServerWsEvent.BriefingReady -> {
@@ -516,28 +529,57 @@ fun ChatScreen(
                         }
                     }
 
-                    // رد المساعد: يسار (Arrangement.End في RTL) مع تنسيق Markdown نظيف
+                    // رد المساعد: يسار (Arrangement.End في RTL) مع تنسيق Markdown وبطاقات تسجيل الدخول/المتصفح المصغّر
                     is ChatItem.AssistantMessage -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(
-                                    topStart = 6.dp,
-                                    topEnd = 22.dp,
-                                    bottomStart = 22.dp,
-                                    bottomEnd = 22.dp
-                                ),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.widthIn(max = 320.dp)
-                            ) {
-                                Text(
-                                    text = parseSimpleMarkdown(item.text),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)
+                        val parsed = remember(item.text) { parseAssistantReplyMarkers(item.text) }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (parsed.cleanText.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(
+                                            topStart = 6.dp,
+                                            topEnd = 22.dp,
+                                            bottomStart = 22.dp,
+                                            bottomEnd = 22.dp
+                                        ),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.widthIn(max = 320.dp)
+                                    ) {
+                                        Text(
+                                            text = parseSimpleMarkdown(parsed.cleanText),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            parsed.signIn?.let { signIn ->
+                                InlineSignInCardAndroid(
+                                    marker = signIn,
+                                    serverUrl = wsClient.serverUrl,
+                                    token = wsClient.token,
+                                    onSignedInResume = { resumePrompt ->
+                                        chatItems.add(ChatItem.UserMessage(System.currentTimeMillis().toString(), resumePrompt, "الآن"))
+                                        agentStageText = "جاري المتابعة..."
+                                        wsClient.sendUserMessage(
+                                            text = resumePrompt,
+                                            conversationId = ConversationStore.activeId.value
+                                        )
+                                    }
+                                )
+                            }
+                            parsed.miniBrowser?.let { browserMarker ->
+                                InlineMiniBrowserCardAndroid(
+                                    serverUrl = wsClient.serverUrl,
+                                    token = wsClient.token,
+                                    initialUrl = browserMarker.url,
+                                    title = browserMarker.title,
+                                    reason = browserMarker.reason
                                 )
                             }
                         }
@@ -547,6 +589,7 @@ fun ChatScreen(
                         HitlCard(
                             actionRequest = item.request,
                             currentStatus = item.status,
+                            statusDetail = item.detail,
                             onApprove = { actionId, version, argsHash, editedText ->
                                 val sendDecision = { bioOk: Boolean ->
                                     wsClient.sendActionDecision(
@@ -735,11 +778,21 @@ fun ChatScreen(
 
                 Spacer(Modifier.width(4.dp))
 
+                val isGenerating = agentStageText != null
                 Surface(
-                    onClick = { handleSendMessage() },
-                    enabled = inputText.isNotBlank() || pendingAttachment != null,
+                    onClick = {
+                        if (isGenerating) {
+                            wsClient.sendCancel()
+                            agentStageText = null
+                        } else {
+                            handleSendMessage()
+                        }
+                    },
+                    enabled = isGenerating || inputText.isNotBlank() || pendingAttachment != null,
                     shape = CircleShape,
-                    color = if (inputText.isNotBlank() || pendingAttachment != null) {
+                    color = if (isGenerating) {
+                        StatusCritical
+                    } else if (inputText.isNotBlank() || pendingAttachment != null) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.surfaceVariant
@@ -748,9 +801,9 @@ fun ChatScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Default.ArrowUpward,
-                            contentDescription = "إرسال",
-                            tint = if (inputText.isNotBlank() || pendingAttachment != null) {
+                            imageVector = if (isGenerating) Icons.Default.Stop else Icons.Default.ArrowUpward,
+                            contentDescription = if (isGenerating) "إيقاف" else "إرسال",
+                            tint = if (isGenerating || inputText.isNotBlank() || pendingAttachment != null) {
                                 MaterialTheme.colorScheme.onPrimary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant

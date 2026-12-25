@@ -126,15 +126,35 @@ class SanadBrowserService:
         return self.profile_dir / "storage_state.json"
 
     async def save_session_state(self) -> bool:
-        """حفظ حالة تسجيل الدخول والكوكيز بشكل دائم لتبقى محفوظة بعد إعادة التشغيل (بما في ذلك Docker)."""
+        """حفظ حالة تسجيل الدخول والكوكيز و IndexedDB (ضروري لواتساب ويب في Docker) بشكل دائم."""
         if self._context is None:
             return False
         try:
             self.profile_dir.mkdir(parents=True, exist_ok=True)
-            await self._context.storage_state(path=str(self.storage_state_path))
+            try:
+                await self._context.storage_state(
+                    path=str(self.storage_state_path),
+                    indexed_db=True,
+                )
+            except TypeError:
+                await self._context.storage_state(path=str(self.storage_state_path))
             return True
         except Exception:  # noqa: BLE001
             return False
+
+    def get_runtime_diagnostics(self) -> dict[str, Any]:
+        """فحص جاهزية مكتبة Playwright وحاوية المتصفح لتوفير سياق دقيق للوكيل."""
+        import importlib.util
+
+        pw_installed = importlib.util.find_spec("playwright") is not None
+        ws_endpoint = os.environ.get("BROWSER_WS_ENDPOINT", "").strip()
+        return {
+            "playwright_installed": pw_installed,
+            "ws_endpoint": ws_endpoint or None,
+            "running": self.is_running,
+            "profile_dir": str(self.profile_dir),
+            "has_saved_state": self.storage_state_path.is_file(),
+        }
 
     @property
     def is_running(self) -> bool:
@@ -171,10 +191,21 @@ class SanadBrowserService:
         self._playwright = await async_playwright().start()
         ws_endpoint = os.environ.get("BROWSER_WS_ENDPOINT", "").strip()
         if ws_endpoint:
-            browser = await self._playwright.chromium.connect(ws_endpoint)
+            try:
+                browser = await self._playwright.chromium.connect(ws_endpoint, timeout=15000)
+            except Exception as exc:  # noqa: BLE001
+                with contextlib.suppress(Exception):
+                    await self._playwright.stop()
+                self._playwright = None
+                raise RuntimeError(
+                    f"تعذر الاتصال بحاوية متصفح سند ({ws_endpoint}). "
+                    "تأكد أن خدمة browser في docker-compose.yml تعمل وبنفس إصدار Playwright (v1.66.0-noble). "
+                    f"التفاصيل: {exc}"
+                ) from exc
             ctx_kwargs: dict[str, Any] = {
                 "viewport": {"width": 1280, "height": 800},
                 "locale": "ar-SA",
+                "timezone_id": "Asia/Riyadh",
                 "user_agent": (
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"

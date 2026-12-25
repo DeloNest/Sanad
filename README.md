@@ -98,12 +98,13 @@ Multi-architecture image published to GitHub Container Registry (`ghcr.io/delone
        networks: [internal]
 
      browser:
-       image: mcr.microsoft.com/playwright/python:v1.51.0-noble
-       command: ["npx", "-y", "playwright@1.51.0", "run-server", "--port", "3000", "--host", "0.0.0.0"]
+       image: mcr.microsoft.com/playwright:v1.66.0-noble
+       init: true
+       user: "pwuser"
+       working_dir: /home/pwuser
+       command: ["/bin/sh", "-c", "npx -y playwright@1.66.0 run-server --port 3000 --host 0.0.0.0"]
        volumes:
          - browser_profile:/profile
-       cap_drop: [ALL]
-       security_opt: ["no-new-privileges:true"]
        shm_size: "1gb"
        restart: unless-stopped
        networks: [internal]
