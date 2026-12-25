@@ -82,7 +82,15 @@ TOOL_CATEGORIES: dict[str, tuple[str, ...]] = {
         "gmail_create_draft",
         "gmail_send",
     ),
-    "browser": ("browser_open", "browser_read", "browser_interact", "browser_send_message"),
+    "browser": (
+        "browser_open",
+        "browser_read",
+        "browser_interact",
+        "browser_show_live",
+        "browser_send_message",
+        "request_service_signin",
+        "web_search",
+    ),
     "jobs": ("jobs_search", "jobs_news", "linkedin_apply_assist"),
 }
 
@@ -219,10 +227,25 @@ def _build_lazy_factories() -> dict[str, Callable[[], BaseTool]]:
 
         return BrowserInteractTool()
 
+    def _browser_show_live() -> BaseTool:
+        from app.tools.browser_tools import BrowserShowLiveTool
+
+        return BrowserShowLiveTool()
+
     def _browser_send() -> BaseTool:
         from app.tools.browser_tools import BrowserSendMessageTool
 
         return BrowserSendMessageTool()
+
+    def _req_signin() -> BaseTool:
+        from app.tools.browser_tools import RequestServiceSignInTool
+
+        return RequestServiceSignInTool()
+
+    def _web_search() -> BaseTool:
+        from app.tools.web_search import WebSearchTool
+
+        return WebSearchTool()
 
     def _jobs_search() -> BaseTool:
         from app.tools.jobs import JobsSearchTool
@@ -265,7 +288,10 @@ def _build_lazy_factories() -> dict[str, Callable[[], BaseTool]]:
         "browser_open": _browser_open,
         "browser_read": _browser_read,
         "browser_interact": _browser_interact,
+        "browser_show_live": _browser_show_live,
         "browser_send_message": _browser_send,
+        "request_service_signin": _req_signin,
+        "web_search": _web_search,
         "jobs_search": _jobs_search,
         "jobs_news": _jobs_news,
         "linkedin_apply_assist": _linkedin_apply,

@@ -1,10 +1,11 @@
 """تبعيات FastAPI المشتركة (المصادقة واستخراج جلسة الجهاز)."""
 
-from fastapi import Depends, HTTPException, Security, status
+from fastapi import Depends, HTTPException, Request, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.security import require_web_auth
 from app.core.crypto import verify_jwt_access_token
 from app.db.base import get_db_session
 from app.db.models import Device
@@ -68,3 +69,15 @@ async def get_authenticated_device_id(
 ) -> str:
     """استرجاع معرف الجهاز الموثوق فقط."""
     return device.id
+
+
+async def get_authenticated_actor(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Security(security_bearer),
+    session: AsyncSession = Depends(get_db_session),
+) -> str:
+    """قبول المصادقة سواءً عبر جلسة الويب (Cookie) أو عبر رمز جهاز أندرويد (Bearer JWT)."""
+    if credentials and credentials.scheme.lower() == "bearer":
+        device = await get_current_device(credentials=credentials, session=session)
+        return device.id
+    return require_web_auth(request)

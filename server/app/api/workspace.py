@@ -134,6 +134,7 @@ async def decide_approval(
             "version": updated.version,
             "status": updated.status,
             "args_hash": updated.args_hash,
+            "result": json.loads(updated.result_json) if updated.result_json else None,
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e

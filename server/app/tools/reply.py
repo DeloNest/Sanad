@@ -90,6 +90,7 @@ class ProposeReplyTool(BaseTool):
                 session_tainted=True,
                 recipient_info={"name": event.sender_name or "", "phone": None},
                 thread_context=thread_context,
+                conversation_id=ctx.get("conversation_id"),
             )
             await session.commit()
 

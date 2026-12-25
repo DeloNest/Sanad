@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse, HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -68,10 +68,11 @@ class UpdateModelsRequest(BaseModel):
 
 
 class WebChatRequest(BaseModel):
-    """طلب محادثة من لوحة الويب."""
+    """طلب محادثة من لوحة الويب مع دعم الجلسات والمرفقات."""
 
     message: str
     conversation_id: str | None = None
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class WebChatResponse(BaseModel):
@@ -247,16 +248,22 @@ async def update_web_models(
     actor: str = Depends(require_web_auth),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    """تحديث ملف models.yaml وتطبيق الإعدادات على السكرتير فوراً مع حفظ المفاتيح القائمة."""
+    """تحديث ملف models.yaml وتطبيق الإعدادات على السكرتير فوراً مع حفظ المفاتيح ومنع التكرار."""
     try:
         old_config = load_models_config()
-        old_keys: dict[str, str] = {}
+        old_keys_exact: dict[tuple[str, str], str] = {}
+        old_keys_by_url: dict[str, str] = {}
         for prof in old_config.profiles.values():
             for e in prof.chain:
                 if e.api_key and not e.api_key.startswith("***"):
-                    old_keys[e.base_url.strip().rstrip("/")] = e.api_key
+                    bu = e.base_url.strip().rstrip("/")
+                    old_keys_exact[(bu, e.model)] = e.api_key
+                    old_keys_by_url[bu] = e.api_key
 
         new_config = ModelsConfig.model_validate({"profiles": req.profiles, "policy": req.policy})
+
+        # جمع أحدث مفتاح حقيقي أدخله المستخدم لكل مزود في هذا الطلب
+        fresh_keys_by_url: dict[str, str] = {}
         for prof in new_config.profiles.values():
             for e in prof.chain:
                 bu = e.base_url.strip().rstrip("/")
@@ -264,9 +271,50 @@ async def update_web_models(
                     bu = "https://api.deepseek.com/v1"
                 e.base_url = bu
                 if (
+                    e.api_key
+                    and not e.api_key.startswith("***")
+                    and not e.api_key.startswith("•••")
+                ):
+                    fresh_keys_by_url[bu] = e.api_key.strip()
+
+        for prof in new_config.profiles.values():
+            deduped: list[Any] = []
+            seen: set[tuple[str, str]] = set()
+            for e in prof.chain:
+                bu = e.base_url
+                is_masked = (
                     not e.api_key or e.api_key.startswith("***") or e.api_key.startswith("•••")
-                ) and bu in old_keys:
-                    e.api_key = old_keys[bu]
+                )
+                if is_masked:
+                    e.api_key = (
+                        fresh_keys_by_url.get(bu)
+                        or old_keys_exact.get((bu, e.model))
+                        or old_keys_by_url.get(bu)
+                    )
+                else:
+                    e.api_key = e.api_key.strip()
+                sig = (bu, e.model)
+                if sig not in seen:
+                    seen.add(sig)
+                    deduped.append(e)
+            prof.chain = deduped
+
+        # إذا كان reasoner مهيئاً و fast لا يزال على القالب الافتراضي غير المهيأ، ننسخ أول نموذج فعّال إلى fast تلقائياً
+        r_prof = new_config.profiles.get("reasoner")
+        f_prof = new_config.profiles.get("fast")
+        if (
+            r_prof
+            and r_prof.chain
+            and f_prof
+            and (
+                not f_prof.chain
+                or all(
+                    e.model in ("auto/best-fast", "auto/best-chat", "deepseek-flash")
+                    for e in f_prof.chain
+                )
+            )
+        ):
+            f_prof.chain = [r_prof.chain[0].model_copy()]
 
         save_models_config(new_config)
 
@@ -317,13 +365,16 @@ async def test_web_model(
     effective_key = (req.api_key or "").strip()
     if not effective_key or effective_key.startswith("***") or effective_key.startswith("•••"):
         cfg = load_models_config()
+        exact_match = ""
+        url_match = ""
         for prof in cfg.profiles.values():
             for entry in prof.chain:
-                if entry.base_url.strip().rstrip("/") == base_url and entry.api_key:
-                    effective_key = entry.api_key
-                    break
-            if effective_key and not effective_key.startswith("***"):
-                break
+                e_url = entry.base_url.strip().rstrip("/")
+                if e_url == base_url and entry.api_key:
+                    url_match = entry.api_key
+                    if entry.model == req.model:
+                        exact_match = entry.api_key
+        effective_key = exact_match or url_match
 
     result = await test_model_connection(
         base_url=base_url,
@@ -371,6 +422,128 @@ async def web_chat(
             status_code=502,
             detail=f"تعذر إكمال الطلب: {e}",
         ) from e
+
+
+_AR_TOOL_LABELS: dict[str, str] = {
+    "email_list_recent": "جاري فحص أحدث الإيميلات...",
+    "email_search": "جاري البحث في البريد...",
+    "email_read": "جاري قراءة الرسالة...",
+    "email_send": "جاري تجهيز مسودة البريد...",
+    "browser_open": "جاري فتح الصفحة في متصفح سند...",
+    "browser_read": "جاري قراءة الصفحة...",
+    "browser_interact": "جاري التفاعل مع الصفحة...",
+    "browser_send_message": "جاري تجهيز الرسالة...",
+    "request_service_signin": "جاري تجهيز بطاقة تسجيل الدخول...",
+    "web_search": "جاري البحث في الإنترنت...",
+    "jobs_search": "جاري البحث عن الوظائف ومطابقتها مع سيرتك...",
+    "jobs_news": "جاري جلب أحدث أخبار الوظائف...",
+    "linkedin_apply_assist": "جاري تجهيز التقديم على LinkedIn...",
+    "search_inbox": "جاري البحث في الإشعارات والرسائل...",
+    "get_recent_messages": "جاري جلب أحدث الرسائل...",
+    "propose_reply": "جاري تجهيز مسودة الرد...",
+    "generate_document": "جاري إنشاء المستند...",
+    "read_document": "جاري قراءة المستند...",
+    "remember": "جاري الحفظ في الذاكرة...",
+    "search_memory": "جاري البحث في الذاكرة...",
+    "schedule_reminder": "جاري جدولة التذكير...",
+}
+
+
+@router.post("/v1/web/chat/stream")
+async def web_chat_stream(
+    req: WebChatRequest,
+    actor: str = Depends(require_web_auth),
+) -> Any:
+    """بث مباشر لحظي (SSE) لخطوات الوكيل ونص الرد كلمة بكلمة (أسلوب Claude)."""
+    import asyncio
+    import json
+    import time
+    import uuid as _uuid
+
+    from fastapi.responses import StreamingResponse
+
+    from app.core.agent.loop import agent_runner
+    from app.core.safety.sanitize import wrap_untrusted
+    from app.db.base import async_session_factory
+
+    msg = req.message.strip()
+    if not msg and not req.attachments:
+        raise HTTPException(status_code=400, detail="الرسالة فارغة")
+
+    full_message = msg
+    has_attachments = bool(req.attachments)
+    if req.attachments:
+        notes: list[str] = []
+        for att in req.attachments:
+            fname = str(att.get("filename", "ملف"))
+            fid = str(att.get("file_id", ""))
+            ftext = str(att.get("extracted_text", ""))
+            if ftext:
+                notes.append(
+                    f"[مستند مرفق: {fname} (ID: {fid})]\n{wrap_untrusted(ftext, source='attachment', ref=fid)}"
+                )
+            else:
+                notes.append(f"[مستند مرفق: {fname} (ID: {fid})]")
+        prefix = "\n\n".join(notes)
+        full_message = f"{prefix}\n\nطلب المستخدم: {msg}" if msg else prefix
+
+    conv_id = (req.conversation_id or "").strip() or f"conv_{_uuid.uuid4().hex[:16]}"
+    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+    async def on_token(delta: str) -> None:
+        await queue.put({"type": "delta", "text": delta})
+
+    async def on_stage(stage: str, tool_name: str | None) -> None:
+        if stage == "thinking":
+            await queue.put({"type": "stage", "label": "جاري التفكير..."})
+        elif stage == "tool_call" and tool_name:
+            label = _AR_TOOL_LABELS.get(tool_name, f"جاري التنفيذ ({tool_name})...")
+            await queue.put({"type": "stage", "label": label})
+
+    async def runner() -> None:
+        t0 = time.perf_counter()
+        try:
+            async with async_session_factory() as session:
+                reply = await agent_runner.run(
+                    device_id=actor,
+                    user_message=full_message,
+                    session=session,
+                    has_attachments=has_attachments,
+                    conversation_id=conv_id,
+                    on_token=on_token,
+                    on_stage=on_stage,
+                )
+                await session.commit()
+            await queue.put(
+                {
+                    "type": "done",
+                    "reply": reply,
+                    "conversation_id": conv_id,
+                    "latency_ms": int((time.perf_counter() - t0) * 1000),
+                }
+            )
+        except Exception as e:  # noqa: BLE001
+            await queue.put({"type": "error", "message": f"تعذر إكمال الطلب: {e}"})
+        finally:
+            await queue.put(None)
+
+    async def event_gen() -> Any:
+        task = asyncio.create_task(runner())
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 class FetchModelsRequest(BaseModel):

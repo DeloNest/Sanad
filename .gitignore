@@ -84,4 +84,11 @@ Thumbs.db
 logs/
 
 # --- Web Frontend ---
+!web/src/lib/
 web/node_modules/
+web/tsconfig.tsbuildinfo
+android/.kotlin/
+.agents/
+.github/agents/
+.github/skills/
+skills-lock.json

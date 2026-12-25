@@ -8,11 +8,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import WebSocket
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.safety.logging_filter import logger
 from app.core.ws.protocol import make_envelope
-from app.db.models import OutboundMessage
+from app.db.models import Device, OutboundMessage
 
 
 class ConnectionManager:
@@ -92,9 +93,21 @@ class ConnectionManager:
         device_id: str,
         msg_type: str,
         payload: dict[str, Any],
-    ) -> OutboundMessage:
-        """إضافة رسالة إلى outbound_messages وحفظها دائماً ثم إرسالها فوراً إن كان الجهاز متصلاً."""
+    ) -> OutboundMessage | None:
+        """إضافة رسالة إلى outbound_messages للأجهزة المقترنة ثم إرسالها فوراً، مع دعم web_owner مباشرة."""
         now_iso = datetime.now(UTC).isoformat()
+
+        # جلسة الويب (web_owner) أو أي جهاز غير مسجل في جدول devices لا يُكتب في outbound_messages (تجنب FK error)
+        device_exists = False
+        if device_id and device_id != "web_owner":
+            res = await session.execute(select(Device.id).where(Device.id == device_id))
+            device_exists = res.scalar_one_or_none() is not None
+
+        if not device_exists:
+            await session.commit()
+            await self.send_json(device_id, make_envelope(msg_type=msg_type, payload=payload))
+            return None
+
         outbound = OutboundMessage(
             device_id=device_id,
             type=msg_type,

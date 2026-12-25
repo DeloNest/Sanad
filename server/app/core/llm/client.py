@@ -691,6 +691,18 @@ class LLMClient:
                     error=err_msg,
                 )
 
+        # إذا فشل البروفايل السريع (fast)، نتراجع تلقائياً إلى البروفايل الرئيسي (reasoner) بدون تعطيل المحادثة
+        if profile == "fast" and "reasoner" in self.config.profiles:
+            reasoner_prof = self.config.profiles.get("reasoner")
+            if reasoner_prof and reasoner_prof.enabled and reasoner_prof.chain:
+                return await self.chat(
+                    profile="reasoner",
+                    messages=messages,
+                    tools=tools,
+                    sensitivity_max=sensitivity_max,
+                    session=session,
+                )
+
         raise RuntimeError(
             f"All LLM chain entries failed for profile '{profile}': {'; '.join(errors)}"
         )

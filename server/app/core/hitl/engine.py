@@ -66,6 +66,7 @@ class HITLEngine:
         recipient_info: dict[str, Any] | None = None,
         thread_context: list[dict[str, Any]] | None = None,
         risk_tier_override: int | None = None,
+        conversation_id: str | None = None,
     ) -> Action:
         """إنشاء إجراء جديد في حالة PENDING_APPROVAL وبناء المعاينة وإرسال البطاقة."""
         now = datetime.now(UTC)
@@ -93,6 +94,8 @@ class HITLEngine:
             thread_context=thread_context,
             warnings=all_warnings,
         )
+        if conversation_id:
+            preview_data["conversation_id"] = conversation_id
 
         # 4. تحديد الصلاحية (30 دقيقة للردود، 4 ساعات لغيرها)
         ttl_minutes = 30 if tool.executor == "device" else 240
@@ -278,6 +281,8 @@ class HITLEngine:
         else:
             target_action = action
 
+        # تحرير قفل الكتابة في SQLite قبل تنفيذ الإجراءات الخارجية (مثل المتصفح أو البريد)
+        await session.commit()
         await HITLEngine._dispatch_execution(session, device_id, target_action)
         await session.commit()
         return target_action
@@ -341,18 +346,73 @@ class HITLEngine:
             )
             return
 
-        # تنفيذ إرسال بريد إلكتروني عبر حسابات البريد المتعددة (IMAP/SMTP) بعد الموافقة البشرية
+        # تنفيذ إرسال بريد إلكتروني عبر حسابات البريد المتعددة (IMAP/SMTP) أو متصفح سند الدائم (Gmail/Outlook) بعد الموافقة البشرية
         if action.executor == "email_multi" or action.kind == "email_send":
-            from app.api.email_accounts import send_email_via_account
-
+            acc_id = str(args_data.get("account_id", ""))
+            to_addr = str(args_data.get("to", ""))
+            subject = str(args_data.get("subject", ""))
+            body_txt = str(args_data.get("body") or args_data.get("text") or "")
             try:
-                res = await send_email_via_account(
-                    session=session,
-                    account_id=str(args_data.get("account_id", "")),
-                    to_addr=str(args_data.get("to", "")),
-                    subject=str(args_data.get("subject", "")),
-                    body=str(args_data.get("body") or args_data.get("text") or ""),
-                )
+                from app.api.email_accounts import load_email_accounts, send_email_via_account
+                from app.api.oauth_connect import get_valid_oauth_access_token, oauth_send_email
+                from app.core.browser.service import browser_service
+
+                if acc_id.startswith("oauth:"):
+                    res = await oauth_send_email(
+                        session=session,
+                        provider=acc_id.split(":", 1)[1],
+                        to_addr=to_addr,
+                        subject=subject,
+                        body=body_txt,
+                    )
+                else:
+                    # فحص إذا كان OAuth2 رسمياً متصلاً أولاً (الأسرع والأكثر موثوقية)
+                    oauth_prov = ""
+                    if not acc_id.startswith("browser:"):
+                        for p in ("google", "microsoft"):
+                            if await get_valid_oauth_access_token(session, p):
+                                oauth_prov = p
+                                break
+                    if oauth_prov:
+                        res = await oauth_send_email(
+                            session=session,
+                            provider=oauth_prov,
+                            to_addr=to_addr,
+                            subject=subject,
+                            body=body_txt,
+                        )
+                    else:
+                        imap_accs = await load_email_accounts(session)
+                        if acc_id.startswith("browser:") or not imap_accs:
+                            prov = acc_id.split(":", 1)[1] if acc_id.startswith("browser:") else ""
+                            if not prov:
+                                svcs = {
+                                    s["id"]: s
+                                    for s in browser_service.list_services_status()
+                                    if s.get("connected")
+                                }
+                                if "google" in svcs:
+                                    prov = "google"
+                                elif "microsoft" in svcs:
+                                    prov = "microsoft"
+                            if not prov:
+                                raise RuntimeError(
+                                    "لا يوجد حساب بريد مرتبط (لا OAuth2 ولا IMAP ولا Google/Microsoft في المتصفح الدائم)."
+                                )
+                            res = await browser_service.send_web_email(
+                                provider=prov,
+                                to_addr=to_addr,
+                                subject=subject,
+                                body=body_txt,
+                            )
+                        else:
+                            res = await send_email_via_account(
+                                session=session,
+                                account_id=acc_id,
+                                to_addr=to_addr,
+                                subject=subject,
+                                body=body_txt,
+                            )
                 action.status = "EXECUTED"
                 action.result_json = json.dumps(res, ensure_ascii=False)
             except Exception as e:  # noqa: BLE001

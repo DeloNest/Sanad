@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -28,10 +29,16 @@ class AgentRunner:
         self.llm = llm_client or LLMClient()
 
     def _resolve_profile(self, preferred: str) -> str:
-        """اختيار البروفايل المطلوب مع التراجع الآمن لـ reasoner إن لم يكن fast مهيئاً."""
+        """اختيار البروفايل المطلوب مع التراجع الآمن لـ reasoner إن لم يكن fast مهيئاً فعلياً."""
         if isinstance(self.llm, LLMClient):
             prof = self.llm.config.profiles.get(preferred)
             if prof and prof.enabled and prof.chain:
+                # لا نستخدم fast إذا كان يحتوي فقط على القالب الافتراضي غير المهيأ (auto/best-fast)
+                if preferred == "fast" and all(
+                    e.model in ("auto/best-fast", "auto/best-chat", "deepseek-flash")
+                    for e in prof.chain
+                ):
+                    return "reasoner"
                 return preferred
         return "reasoner"
 
@@ -63,6 +70,8 @@ class AgentRunner:
         has_attachments: bool = False,
         sensitivity_max: str = "normal",
         conversation_id: str | None = None,
+        on_token: Callable[[str], Awaitable[None]] | None = None,
+        on_stage: Callable[[str, str | None], Awaitable[None]] | None = None,
     ) -> str:
         """تشغيل دورة الوكيل الكاملة مع البث اللحظي والالتزام بالحدود القصوى R-18 و R-17."""
         if await is_kill_switch_active(session):
@@ -123,6 +132,8 @@ class AgentRunner:
         last_model = ""
 
         await self._emit_status(device_id, effective_task_id, stage="thinking", step=1)
+        if on_stage:
+            await on_stage("thinking", None)
 
         # 2. حلقة الاستدعاء والتفكير مع القيود R-18 والبث الفوري
         while (
@@ -143,6 +154,8 @@ class AgentRunner:
                     session=session,
                 ):
                     if ev.type == "text_delta" and ev.text:
+                        if on_token:
+                            await on_token(ev.text)
                         await connection_manager.send_json(
                             device_id,
                             make_envelope(
@@ -235,6 +248,8 @@ class AgentRunner:
                         step=agent_session.steps,
                         tool_name=tool.name,
                     )
+                    if on_stage:
+                        await on_stage("tool_call", tool.name)
 
                     effective_tier = max(tool.risk_tier, auth_decision.elevated_tier or 0)
                     # الأدوات التي تبني بطاقة HITL الخاصة بها (مع فحص AppPolicy واشتقاق المستلم R-02)
@@ -243,11 +258,19 @@ class AgentRunner:
                         "schedule_message",
                         "gmail_send",
                         "calendar_create",
+                        "email_send",
+                        "browser_send_message",
+                        "linkedin_apply_assist",
                     }
                     if tool.name in self_hitl_tools:
                         tool_result_content = await tool.run(
                             validated_args,
-                            ctx={"device_id": device_id, "session": session},
+                            ctx={
+                                "device_id": device_id,
+                                "session": session,
+                                "tainted": agent_session.tainted,
+                                "conversation_id": conv_id,
+                            },
                         )
                         if tool.name == "propose_reply" and tool_result_content.get("action_id"):
                             agent_session.reply_proposals_count += 1
@@ -262,6 +285,7 @@ class AgentRunner:
                                 [auth_decision.warning] if auth_decision.warning else None
                             ),
                             risk_tier_override=effective_tier,
+                            conversation_id=conv_id,
                         )
                         if tool.name in ("mock_t2", "propose_reply"):
                             agent_session.reply_proposals_count += 1

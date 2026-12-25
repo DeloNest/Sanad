@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Chip } from '@heroui/react';
-import { Mail, Plus, RefreshCw, Search, Trash2, CheckCircle2, AlertCircle, Sparkles } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Mail, MessageSquare, Plus, RefreshCw, Search, Trash2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { apiFetch } from './api';
 
 interface EmailAccount {
@@ -167,18 +168,15 @@ export default function EmailHub({ onNotify, onAskSanad }: Props) {
           <div className="flex items-center gap-2">
             {accounts.length > 0 && (
               <Button
-                variant="secondary"
-                className="s-btn-ghost px-4 py-2 text-sm flex items-center gap-2"
-                onPress={() => onAskSanad('عطني ملخص شامل لأهم الإيميلات الأخيرة من جميع حساباتي وهل فيه شيء عاجل يحتاج رد؟')}
+                variant="outline"
+                size="sm"
+                onClick={() => onAskSanad('عطني ملخص شامل لأهم الإيميلات الأخيرة من جميع حساباتي وهل فيه شيء عاجل يحتاج رد؟')}
               >
-                <Sparkles className="w-4 h-4" /> ملخص ذكي بالمحادثة
+                <MessageSquare data-icon="inline-start" /> ملخص بالمحادثة
               </Button>
             )}
-            <Button
-              className="s-btn-primary px-4 py-2 text-sm flex items-center gap-2"
-              onPress={() => setShowAdd((v) => !v)}
-            >
-              <Plus className="w-4 h-4" /> {showAdd ? 'إغلاق' : 'إضافة بريد'}
+            <Button size="sm" onClick={() => setShowAdd((v) => !v)}>
+              <Plus data-icon="inline-start" /> {showAdd ? 'إغلاق' : 'إضافة بريد'}
             </Button>
           </div>
         </div>
@@ -210,7 +208,7 @@ export default function EmailHub({ onNotify, onAskSanad }: Props) {
               <input value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} placeholder="SMTP Host" dir="ltr" className="px-3.5 py-2.5 text-sm s-input font-mono" />
             </div>
             <div className="flex justify-end">
-              <Button className="s-btn-primary px-5 py-2 text-sm" onPress={addAccount}>حفظ الحساب مشفّراً</Button>
+              <Button size="sm" onClick={addAccount}>حفظ الحساب مشفّراً</Button>
             </div>
           </div>
         )}
@@ -232,7 +230,7 @@ export default function EmailHub({ onNotify, onAskSanad }: Props) {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-semibold">{acc.label}</span>
-                      <Chip size="sm" className="s-chip">{acc.provider}</Chip>
+                      <Badge variant="secondary">{acc.provider}</Badge>
                       {st && !st.testing && (
                         st.ok ? (
                           <span className="text-xs flex items-center gap-1" style={{ color: 'var(--s-success)' }}>
@@ -288,9 +286,9 @@ export default function EmailHub({ onNotify, onAskSanad }: Props) {
             ) : messages.length === 0 ? (
               <div className="py-10 text-center text-sm" style={{ color: 'var(--s-secondary)' }}>لا توجد رسائل مطابقة.</div>
             ) : (
-              <div className="space-y-2">
+              <div className="divide-y divide-border border-t border-border">
                 {messages.map((m) => (
-                  <div key={`${m.account_id}_${m.uid}`} className="s-row p-3.5 border rounded-xl space-y-1.5" style={{ borderColor: 'var(--s-border)' }}>
+                  <div key={`${m.account_id}_${m.uid}`} className="py-3.5 px-2 hover:bg-muted/50 transition-colors space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="font-semibold text-sm truncate">{m.subject}</div>
                       <span className="s-chip shrink-0">{m.account_label}</span>

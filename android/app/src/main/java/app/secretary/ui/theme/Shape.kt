@@ -5,14 +5,13 @@ import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
 // ==========================================
-// أشكال وحواف البطاقات والأزرار الموحدة (Material 3 Shapes)
-// حواف متدرجة بانسيابية ومهنية عالية
+// Zen Inspired Radius Scale (base radius = 0.5rem / 8.dp)
 // ==========================================
 
 val SanadShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(8.dp),
+    large = RoundedCornerShape(12.dp),
+    extraLarge = RoundedCornerShape(16.dp)
 )

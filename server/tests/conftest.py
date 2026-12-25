@@ -1,5 +1,6 @@
 """إعدادات وتجهيز بيئة الاختبار لقاعدة البيانات وpytest."""
 
+import os
 import tempfile
 from collections.abc import AsyncGenerator
 from pathlib import Path
@@ -7,8 +8,14 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
-from app.config import settings
-from app.db.base import Base, _migrate_conversations, engine
+# عزل قاعدة بيانات الاختبارات تماماً عن قاعدة بيانات المستخدم المحلية (data/secretary.db)
+_test_db_path = (Path(tempfile.gettempdir()) / "sanad_pytest_isolated.db").as_posix()
+os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_test_db_path}"
+
+from app.config import settings  # noqa: E402
+from app.db.base import Base, _migrate_conversations, engine  # noqa: E402
+
+settings.database_url = f"sqlite+aiosqlite:///{_test_db_path}"
 
 # ضمان وجود مجلد تصدير قابل للكتابة أثناء بيئة الاختبار والـ CI
 test_exports_dir = Path(tempfile.gettempdir()) / "sanad_test_exports"

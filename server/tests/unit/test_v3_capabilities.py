@@ -19,6 +19,7 @@ def test_v3_tools_registered_and_routed() -> None:
         "browser_open",
         "browser_read",
         "browser_interact",
+        "browser_show_live",
         "browser_send_message",
         "jobs_search",
         "jobs_news",
@@ -100,5 +101,25 @@ async def test_email_accounts_and_jobs_profile_api() -> None:
             saved = (await c.get("/v1/jobs/saved")).json()
             assert any(j["id"] == jid for j in saved)
             assert (await c.delete(f"/v1/jobs/saved/{jid}")).status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_web_cookie_file_upload_no_401() -> None:
+    """التأكد من أن رفع الملفات في محادثة الويب عبر جلسة الويب ينجح بـ 201 ويستخرج النص."""
+    from app.api.deps import get_authenticated_actor
+
+    app.dependency_overrides[get_authenticated_actor] = lambda: "web_owner"
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            res = await c.post(
+                "/v1/files/upload",
+                files={"file": ("notes.txt", b"Hello Sanad v3.1", "text/plain")},
+            )
+            assert res.status_code == 201
+            data = res.json()
+            assert data["filename"] == "notes.txt"
+            assert "Hello Sanad v3.1" in (data.get("extracted_text") or "")
     finally:
         app.dependency_overrides.clear()

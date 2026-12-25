@@ -19,6 +19,7 @@ from app.api.health import router as health_router
 from app.api.ingest import router as ingest_router
 from app.api.integrations import router as integrations_router
 from app.api.jobs import router as jobs_router
+from app.api.oauth_connect import router as oauth_router
 from app.api.pairing import router as pairing_router
 from app.api.policies import router as policies_router
 from app.api.security import router as security_router
@@ -153,6 +154,7 @@ def create_app() -> FastAPI:
     app.include_router(conversations_router)
     app.include_router(email_accounts_router)
     app.include_router(jobs_router)
+    app.include_router(oauth_router)
     app.include_router(browser_router)
     app.include_router(channels_router)
     app.include_router(integrations_router)

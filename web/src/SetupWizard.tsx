@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Switch } from '@/components/ui/switch';
 import { apiFetch, registerPasskey } from './api';
 import { QrBox } from './QrBox';
 
@@ -238,7 +239,7 @@ export function SetupWizard({
 
   return (
     <div className="h-full flex items-center justify-center p-4 sm:p-8 overflow-y-auto" style={{ background: 'var(--s-bg)' }}>
-      <div className="s-canvas p-7 sm:p-9 max-w-xl w-full space-y-7">
+      <div className="s-card p-6 sm:p-8 max-w-xl w-full space-y-6" style={{ boxShadow: 'var(--shadow-sm)' }}>
         {/* Progress Header */}
         <div className="space-y-4">
           <div className="flex items-center justify-between">
@@ -400,20 +401,16 @@ export function SetupWizard({
                 </div>
               </div>
 
-              <div className="s-card p-4 space-y-3">
-                <label className="flex items-center justify-between gap-3 text-sm cursor-pointer">
+              <div className="p-4 rounded-lg bg-secondary/50 space-y-3">
+                <div className="flex items-center justify-between gap-3 text-sm">
                   <div>
                     <div className="font-medium">مشاركة نسخة Client عبر المتصفح</div>
                     <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>
                       إتاحة الوصول لواجهة الويب من أجهزتك الأخرى عبر الشبكة أو رابط خارجي
                     </div>
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={webClientSharing}
-                    onChange={(e) => setWebClientSharing(e.target.checked)}
-                  />
-                </label>
+                  <Switch checked={webClientSharing} onCheckedChange={setWebClientSharing} />
+                </div>
                 {webClientSharing && (
                   <input
                     value={publicUrl}

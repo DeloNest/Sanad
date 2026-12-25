@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 
 export interface ConfiguredModelRow {
   profile: string;
@@ -142,7 +145,14 @@ interface ProviderCardsProps {
 }
 
 export function ProviderCards({ models, health, onTest, onRemove }: ProviderCardsProps) {
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
+    const init: Record<string, boolean> = {};
+    if (models.length > 0) {
+      const first = detectProviderMeta(models[0].entry.base_url, models[0].entry.model);
+      init[first.id] = true;
+    }
+    return init;
+  });
 
   const groups = new Map<string, { meta: ReturnType<typeof detectProviderMeta>; rows: ConfiguredModelRow[] }>();
   for (const row of models) {
@@ -150,6 +160,17 @@ export function ProviderCards({ models, health, onTest, onRemove }: ProviderCard
     const existing = groups.get(meta.id);
     if (existing) existing.rows.push(row);
     else groups.set(meta.id, { meta, rows: [row] });
+  }
+
+  if (groups.size === 0) {
+    return (
+      <div className="s-settings-group p-8 text-center">
+        <div className="text-sm font-medium">لا توجد نماذج مضافة بعد</div>
+        <div className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
+          اضغط «إضافة نموذج» بالأعلى لربط مزود ذكاء اصطناعي.
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -161,59 +182,76 @@ export function ProviderCards({ models, health, onTest, onRemove }: ProviderCard
           const st = health[`${r.entry.base_url}::${r.entry.model}`];
           return st && !st.ok && !st.testing;
         });
-        const dotColor = anyOk ? 'var(--s-success)' : anyFail ? 'var(--s-danger)' : 'var(--s-muted)';
 
         return (
-          <div key={meta.id} className="s-card overflow-hidden">
+          <div key={meta.id} className="s-settings-group">
             <button
+              type="button"
               onClick={() => setExpanded((p) => ({ ...p, [meta.id]: !p[meta.id] }))}
-              className="w-full px-5 py-4 flex items-center justify-between gap-3 text-right hover:opacity-90 transition-opacity"
+              className="w-full px-5 py-4 flex items-center justify-between gap-3 text-right hover:bg-[var(--s-hover)] transition-colors"
             >
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-border)' }}>
-                  <ProviderBrandIcon id={meta.id} size={20} />
+                <div
+                  className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                  style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-border)' }}
+                >
+                  <ProviderBrandIcon id={meta.id} size={18} />
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-semibold">{meta.name}</span>
-                    <span className="w-2 h-2 rounded-full" style={{ background: dotColor }} />
+                    {anyOk && <Badge variant="secondary" style={{ color: 'var(--s-success)' }}>متصل</Badge>}
+                    {!anyOk && anyFail && <Badge variant="destructive">خطأ اتصال</Badge>}
                   </div>
                   <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>
-                    {rows.length} {rows.length === 1 ? 'نموذج مضاف' : 'نماذج مضافة'} · انقر لعرض النماذج
+                    {rows.length} {rows.length === 1 ? 'نموذج مهيّأ' : 'نماذج مهيّأة'}
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="text-xs px-2.5 py-1 rounded-lg" style={{ background: 'var(--s-canvas)', color: 'var(--s-secondary)' }}>
-                  {isOpen ? 'إخفاء' : 'عرض'}
-                </span>
-              </div>
+              <span style={{ color: 'var(--s-muted)' }}>
+                {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </span>
             </button>
 
             {isOpen && (
-              <div className="px-4 pb-4 pt-1 space-y-1.5 border-t" style={{ borderColor: 'var(--s-border)' }}>
+              <div className="border-t" style={{ borderColor: 'var(--s-border)' }}>
                 {rows.map(({ profile, index, entry }) => {
                   const key = `${entry.base_url}::${entry.model}`;
                   const st = health[key];
                   return (
-                    <div key={`${key}_${index}`} className="s-row px-3.5 py-2.5 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="w-2 h-2 rounded-full shrink-0" style={{ background: st ? (st.ok ? 'var(--s-success)' : 'var(--s-danger)') : 'var(--s-muted)' }} />
-                          <span className="text-sm font-medium truncate">{entry.model}</span>
-                          <span className="text-[11px] px-2 py-0.5 rounded-full" style={{ background: 'var(--s-canvas)', color: 'var(--s-secondary)' }}>{profile}</span>
+                    <div key={`${key}_${index}`} className="s-settings-row">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ background: st ? (st.ok ? 'var(--s-success)' : 'var(--s-danger)') : 'var(--s-muted)' }}
+                          />
+                          <span className="text-sm font-medium font-mono truncate" dir="ltr">{entry.model}</span>
+                          <Badge variant="secondary">
+                            {profile === 'reasoner' ? 'المهام الرئيسية' : profile === 'fast' ? 'الرد السريع' : profile}
+                          </Badge>
                         </div>
-                        <div className="text-xs mt-0.5 font-mono truncate" dir="ltr" style={{ color: 'var(--s-muted)' }}>{entry.base_url}</div>
+                        <div className="text-xs mt-1 font-mono truncate" dir="ltr" style={{ color: 'var(--s-muted)' }}>
+                          {entry.base_url}
+                        </div>
+                        {st && !st.ok && !st.testing && st.error && (
+                          <div className="text-xs mt-1 font-mono break-all" dir="ltr" style={{ color: 'var(--s-danger)' }}>
+                            {st.error}
+                          </div>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <button
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={Boolean(st?.testing)}
                           onClick={() => onTest(entry)}
-                          className="px-3 py-1.5 text-xs s-btn-ghost"
-                          style={st ? { color: st.ok ? 'var(--s-success)' : 'var(--s-danger)' } : undefined}
                         >
-                          {st?.testing ? 'جاري الفحص...' : st ? (st.ok ? `متصل · ${st.latency_ms}ms` : 'غير متصل') : 'فحص'}
-                        </button>
-                        <button onClick={() => onRemove(profile, index)} className="px-3 py-1.5 text-xs s-btn-danger">حذف</button>
+                          {st?.testing ? 'جاري الفحص...' : st ? (st.ok ? `متصل · ${st.latency_ms}ms` : 'إعادة الفحص') : 'اختبار الاتصال'}
+                        </Button>
+                        <Button size="sm" variant="destructive" onClick={() => onRemove(profile, index)}>
+                          حذف
+                        </Button>
                       </div>
                     </div>
                   );

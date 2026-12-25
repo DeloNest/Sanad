@@ -52,6 +52,13 @@ private data class HostApprovalRow(
     val draft: String
 )
 
+private data class HostServiceRow(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val connected: Boolean
+)
+
 private class HostAdminApi(private val serverUrl: String, private val token: String) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -165,6 +172,28 @@ private class HostAdminApi(private val serverUrl: String, private val token: Str
         }.getOrDefault(false)
     }
 
+    suspend fun getServices(): List<HostServiceRow> = withContext(Dispatchers.IO) {
+        val out = mutableListOf<HostServiceRow>()
+        runCatching {
+            client.newCall(req("/v1/browser/services").get().build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val arr = JSONArray(resp.body?.string() ?: "[]")
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    out.add(
+                        HostServiceRow(
+                            id = o.optString("id"),
+                            name = o.optString("name"),
+                            subtitle = o.optString("subtitle"),
+                            connected = o.optBoolean("connected", false)
+                        )
+                    )
+                }
+            }
+        }
+        out
+    }
+
     suspend fun getKillSwitch(): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             client.newCall(req("/v1/security/kill-switch").get().build()).execute().use { resp ->
@@ -195,6 +224,7 @@ fun HostAdminScreen(
     var models by remember { mutableStateOf<List<HostModelRow>>(emptyList()) }
     var memories by remember { mutableStateOf<List<HostMemoryRow>>(emptyList()) }
     var approvals by remember { mutableStateOf<List<HostApprovalRow>>(emptyList()) }
+    var services by remember { mutableStateOf<List<HostServiceRow>>(emptyList()) }
     var killSwitch by remember { mutableStateOf(false) }
     var newMemoryText by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
@@ -205,6 +235,7 @@ fun HostAdminScreen(
             models = api.getModels()
             memories = api.getMemories()
             approvals = api.getApprovals()
+            services = api.getServices()
             killSwitch = api.getKillSwitch()
             loading = false
         }
@@ -270,7 +301,7 @@ fun HostAdminScreen(
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("النماذج", "الموافقات", "الذاكرة").forEachIndexed { idx, label ->
+            listOf("النماذج", "الموافقات", "الذاكرة", "الخدمات").forEachIndexed { idx, label ->
                 FilterChip(
                     selected = tab == idx,
                     onClick = { tab = idx },
@@ -301,9 +332,9 @@ fun HostAdminScreen(
                                     Box(
                                         modifier = Modifier.size(10.dp).background(
                                             when (row.ok) {
-                                                true -> Color(0xFF4ADE80)
-                                                false -> Color(0xFFF87171)
-                                                null -> Color(0xFF71717A)
+                                                true -> app.secretary.ui.theme.StatusSuccess
+                                                false -> MaterialTheme.colorScheme.error
+                                                null -> MaterialTheme.colorScheme.outline
                                             },
                                             CircleShape
                                         )
@@ -415,6 +446,37 @@ fun HostAdminScreen(
                                     }) {
                                         Icon(Icons.Default.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error)
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+                3 -> LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(services, key = { it.id }) { svc ->
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(svc.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(svc.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = if (svc.connected) app.secretary.ui.theme.StatusSuccessContainer else MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Text(
+                                        text = if (svc.connected) "متصل" else "غير متصل",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (svc.connected) app.secretary.ui.theme.StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
                                 }
                             }
                         }

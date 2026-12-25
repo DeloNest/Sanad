@@ -38,6 +38,8 @@ fun SettingsScreen(
     serverUrl: String,
     connectionStatus: ConnectionStatus,
     isNotificationAccessGranted: Boolean,
+    isDarkTheme: Boolean = true,
+    onToggleDarkTheme: (Boolean) -> Unit = {},
     onOpenNotificationSettings: () -> Unit,
     onSyncAll: () -> Unit,
     onUnpair: () -> Unit,
@@ -67,15 +69,42 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onBackground
         )
 
-        // بطاقة استثناء تحسين البطارية لضمان الإشعارات الحية 24/7
+        // بطاقة المظهر (الوضع الداكن / الفاتح — Zen Inspired)
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("الوضع الداكن", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (isDarkTheme) "مفعّل — التبديل إلى الوضع الفاتح الهادئ" else "الوضع الفاتح مفعّل — التبديل إلى الوضع الداكن",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = isDarkTheme,
+                    onCheckedChange = onToggleDarkTheme
+                )
+            }
+        }
+
+        // بطاقة استثناء تحسين البطارية لضمان الإشعارات الحية 24/7
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -95,7 +124,7 @@ fun SettingsScreen(
                             Toast.makeText(context, "افتح إعدادات البطارية للتطبيق واختر (غير مقيد)", Toast.LENGTH_LONG).show()
                         }
                     },
-                    shape = RoundedCornerShape(14.dp)
+                    shape = MaterialTheme.shapes.medium
                 ) {
                     Text("إعداد")
                 }
@@ -107,12 +136,12 @@ fun SettingsScreen(
         var bioEnabled by remember { mutableStateOf(bioPrefs.getBoolean("biometric_lock", false)) }
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -138,7 +167,7 @@ fun SettingsScreen(
         // بطاقة حالة الاتصال بالخادم
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
@@ -174,10 +203,10 @@ fun SettingsScreen(
                         Toast.makeText(context, "جاري مزامنة الرسائل وجهات الاتصال...", Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(50),
+                    shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurface
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 ) {
                     Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -190,12 +219,12 @@ fun SettingsScreen(
         // بطاقة صلاحية الإشعارات والرد المباشر
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             Row(
-                modifier = Modifier.padding(18.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -219,7 +248,7 @@ fun SettingsScreen(
                 if (!isNotificationAccessGranted) {
                     Button(
                         onClick = onOpenNotificationSettings,
-                        shape = RoundedCornerShape(50)
+                        shape = MaterialTheme.shapes.medium
                     ) {
                         Text("تفعيل")
                     }
@@ -230,11 +259,11 @@ fun SettingsScreen(
         // التحديث التلقائي المدمج داخل التطبيق (بدون الحاجة لـ Obtainium)
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -266,7 +295,7 @@ fun SettingsScreen(
                                     }
                                 }
                             },
-                            shape = RoundedCornerShape(50)
+                            shape = MaterialTheme.shapes.medium
                         ) {
                             Text("تحديث الآن")
                         }
@@ -288,7 +317,7 @@ fun SettingsScreen(
                                     }
                                 }
                             },
-                            shape = RoundedCornerShape(50)
+                            shape = MaterialTheme.shapes.medium
                         ) {
                             Text(if (checkingUpdate) "جاري الفحص..." else "فحص")
                         }
@@ -306,7 +335,7 @@ fun SettingsScreen(
         // إلغاء الاقتران
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {

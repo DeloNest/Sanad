@@ -111,6 +111,7 @@ class LinkedInApplyAssistTool(BaseTool):
                 extra_warnings=[
                     "لن يتم إرسال الطلب إلا بعد اعتمادك؛ وفي حال ظهور أسئلة إضافية أو تحقق بشري سيتم تسليمك التحكم من تبويب المتصفح."
                 ],
+                conversation_id=ctx.get("conversation_id"),
             )
             await session.commit()
             return {

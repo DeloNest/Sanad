@@ -1,8 +1,10 @@
 """العمليات المشفرة: إدارة المفاتيح، توقيع والتحقق من JWT، والتجزئة بملح (Pepper)."""
 
 import hashlib
+import os
 import secrets
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import jwt
@@ -18,8 +20,23 @@ _LOCAL_PRIVATE_KEY: ec.EllipticCurvePrivateKey | None = None
 _CACHED_PEM_KEY: tuple[str, ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey] | None = None
 
 
+def _persistent_jwt_key_path() -> Path | None:
+    """تحديد مسار حفظ مفتاح توقيع JWT الدائم بجانب قاعدة البيانات لعدم انقطاع الجلسات عند إعادة التشغيل."""
+    db_url = settings.database_url
+    if ":///" in db_url:
+        db_file = db_url.split(":///", 1)[1]
+        if db_file and db_file != ":memory:":
+            d = Path(db_file).parent
+            if d.is_dir() and os.access(d, os.W_OK):
+                return d / ".jwt_signing_key.pem"
+    data_dir = Path("/data")
+    if data_dir.is_dir() and os.access(data_dir, os.W_OK):
+        return data_dir / ".jwt_signing_key.pem"
+    return None
+
+
 def get_jwt_private_key() -> ec.EllipticCurvePrivateKey:
-    """الحصول على المفتاح الخاص لتوقيع JWT (من الإعدادات مع تخزين مؤقت في الذاكرة)."""
+    """الحصول على المفتاح الخاص لتوقيع JWT (من الإعدادات أو ملف دائم بجانب قاعدة البيانات)."""
     global _LOCAL_PRIVATE_KEY, _CACHED_PEM_KEY
     key_pem = settings.get_jwt_signing_key()
     if key_pem:
@@ -32,7 +49,28 @@ def get_jwt_private_key() -> ec.EllipticCurvePrivateKey:
         raise ValueError("JWT_SIGNING_KEY must be an EC P-256 private key")
 
     if _LOCAL_PRIVATE_KEY is None:
+        key_path = _persistent_jwt_key_path()
+        if key_path is not None and key_path.is_file():
+            try:
+                loaded = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+                if isinstance(loaded, ec.EllipticCurvePrivateKey):
+                    _LOCAL_PRIVATE_KEY = loaded
+                    return _LOCAL_PRIVATE_KEY
+            except Exception:  # noqa: BLE001
+                pass
         _LOCAL_PRIVATE_KEY = ec.generate_private_key(ec.SECP256R1())
+        if key_path is not None:
+            try:
+                pem_bytes = _LOCAL_PRIVATE_KEY.private_bytes(
+                    encoding=serialization.Encoding.PEM,
+                    format=serialization.PrivateFormat.PKCS8,
+                    encryption_algorithm=serialization.NoEncryption(),
+                )
+                key_path.write_bytes(pem_bytes)
+                if os.name != "nt":
+                    os.chmod(key_path, 0o600)
+            except Exception:  # noqa: BLE001
+                pass
     return _LOCAL_PRIVATE_KEY
 
 

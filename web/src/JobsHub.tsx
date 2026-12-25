@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Chip } from '@heroui/react';
-import { Briefcase, Newspaper, Bookmark, FileText, Search, ExternalLink, Send, Trash2, Sparkles } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Briefcase, Newspaper, Bookmark, FileText, Search, ExternalLink, Send, Trash2, MessageSquare } from 'lucide-react';
 import { apiFetch } from './api';
 
 interface CvProfile {
@@ -149,28 +150,31 @@ export default function JobsHub({ onNotify, onAskSanad }: Props) {
             </p>
           </div>
           <Button
-            className="s-btn-ghost px-4 py-2 text-sm flex items-center gap-2"
-            onPress={() => onAskSanad('ابحث لي الآن عن أفضل الوظائف المناسبة لسيرتي الذاتية وأحدث أخبار الوظائف مع روابطها ومصادرها.')}
+            variant="outline"
+            size="sm"
+            onClick={() => onAskSanad('ابحث لي الآن عن أفضل الوظائف المناسبة لسيرتي الذاتية وأحدث أخبار الوظائف مع روابطها ومصادرها.')}
           >
-            <Sparkles className="w-4 h-4" /> بحث ذكي عبر سند
+            <MessageSquare data-icon="inline-start" /> بحث عبر سند
           </Button>
         </div>
 
-        {/* HeroUI-styled Tabs */}
-        <div className="flex flex-wrap gap-2">
+        {/* Segmented Zen Tabs */}
+        <div className="s-tabs-track flex-wrap">
           {[
-            { id: 'search', label: 'البحث والمطابقة', icon: <Search className="w-4 h-4" /> },
-            { id: 'news', label: 'أخبار ومصادر الوظائف', icon: <Newspaper className="w-4 h-4" /> },
-            { id: 'saved', label: `المحفوظة (${saved.length})`, icon: <Bookmark className="w-4 h-4" /> },
-            { id: 'cv', label: 'سيرتي الذاتية', icon: <FileText className="w-4 h-4" /> },
+            { id: 'search', label: 'البحث والمطابقة', icon: <Search className="w-3.5 h-3.5" /> },
+            { id: 'news', label: 'أخبار ومصادر الوظائف', icon: <Newspaper className="w-3.5 h-3.5" /> },
+            { id: 'saved', label: `المحفوظة (${saved.length})`, icon: <Bookmark className="w-3.5 h-3.5" /> },
+            { id: 'cv', label: 'سيرتي الذاتية', icon: <FileText className="w-3.5 h-3.5" /> },
           ].map((t) => (
             <button
               key={t.id}
+              type="button"
+              data-active={tab === t.id}
               onClick={() => {
                 setTab(t.id as any);
                 if (t.id === 'news' && news.length === 0) loadNews();
               }}
-              className={`px-4 py-2 text-sm flex items-center gap-2 ${tab === t.id ? 's-btn-primary' : 's-btn-ghost'}`}
+              className="s-tab"
             >
               {t.icon} {t.label}
             </button>
@@ -183,7 +187,7 @@ export default function JobsHub({ onNotify, onAskSanad }: Props) {
             <div className="s-card p-4 flex flex-wrap gap-3">
               <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') runSearch(); }} placeholder="المسمى الوظيفي (اتركه فارغاً لاستخدام سيرتك الذاتية)" className="flex-1 min-w-[200px] px-3.5 py-2.5 text-sm s-input" />
               <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="المدينة (مثل الرياض)" className="w-40 px-3.5 py-2.5 text-sm s-input" />
-              <Button className="s-btn-primary px-5 py-2.5 text-sm" isDisabled={busy} onPress={runSearch}>
+              <Button disabled={busy} onClick={runSearch}>
                 {busy ? 'جاري البحث...' : 'بحث حي'}
               </Button>
             </div>
@@ -194,13 +198,9 @@ export default function JobsHub({ onNotify, onAskSanad }: Props) {
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-sm">{j.title}</span>
-                      <Chip
-                        size="sm"
-                        className="s-chip"
-                        style={{ color: j.match_score >= 70 ? 'var(--s-success)' : 'var(--s-secondary)' }}
-                      >
+                      <Badge variant={j.match_score >= 70 ? 'default' : 'secondary'}>
                         تطابق {j.match_score}%
-                      </Chip>
+                      </Badge>
                       <span className="s-chip">{j.source}</span>
                     </div>
                     <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>
@@ -245,7 +245,7 @@ export default function JobsHub({ onNotify, onAskSanad }: Props) {
         {tab === 'news' && (
           <div className="space-y-3">
             <div className="flex justify-end">
-              <Button className="s-btn-ghost px-4 py-2 text-xs" isDisabled={busy} onPress={loadNews}>
+              <Button variant="outline" size="sm" disabled={busy} onClick={loadNews}>
                 {busy ? 'جاري التحديث...' : 'تحديث أخبار الوظائف'}
               </Button>
             </div>
@@ -320,7 +320,7 @@ export default function JobsHub({ onNotify, onAskSanad }: Props) {
               </div>
             </div>
             <div className="flex justify-end">
-              <Button className="s-btn-primary px-6 py-2.5 text-sm" onPress={saveProfile}>حفظ السيرة الذاتية</Button>
+              <Button onClick={saveProfile}>حفظ السيرة الذاتية</Button>
             </div>
           </div>
         )}

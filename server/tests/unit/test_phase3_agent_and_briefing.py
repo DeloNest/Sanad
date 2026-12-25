@@ -93,7 +93,7 @@ async def test_context_assembler(db_session: AsyncSession) -> None:
 
     assert len(messages) >= 2
     system_msg = messages[0]["content"]
-    assert "أنت «سكرتير» شخصي ذكي" in system_msg
+    assert "أنت «سند»" in system_msg
     assert style_keyword in system_msg
 
 

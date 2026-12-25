@@ -1,10 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Separator } from '@/components/ui/separator';
+import { Spinner } from '@/components/ui/spinner';
+import { Switch } from '@/components/ui/switch';
+import {
+  ArrowUp,
+  CirclePlus,
+  Cpu,
+  Globe,
+  Lock,
+  LogOut,
+  Menu,
+  Moon,
+  Paperclip,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  SlidersHorizontal,
+  Square,
+  Sun,
+  UserCog,
+  WifiOff,
+  X,
+} from 'lucide-react';
 import { apiFetch, loginPasskey } from './api';
 import ConversationsPanel from './ConversationsPanel';
-import EmailHub from './EmailHub';
 import JobsHub from './JobsHub';
 import { MessageContent } from './MessageContent';
 import { DesktopWindowBar, ProviderBrandIcon, ProviderCards } from './ProviderCards';
+import ServicesHub from './ServicesHub';
 import { QrBox } from './QrBox';
 import { SetupStatus, SetupWizard } from './SetupWizard';
 
@@ -25,7 +50,6 @@ type SectionId =
   | 'chat'
   | 'email'
   | 'jobs'
-  | 'approvals'
   | 'tasks'
   | 'files'
   | 'browser'
@@ -235,11 +259,48 @@ export function App() {
   const [webClientSharing, setWebClientSharing] = useState(true);
   const [publicUrl, setPublicUrl] = useState('');
   const [authErr, setAuthErr] = useState('');
-  const [section, setSection] = useState<SectionId>('home');
+  const [section, setSection] = useState<SectionId>('chat');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [hostOffline, setHostOffline] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return localStorage.getItem('sanad_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [toast, setToast] = useState('');
   const [isDesktopApp, setIsDesktopApp] = useState<boolean>(() => Boolean(window.pywebview?.api));
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        localStorage.setItem('sanad_theme', next);
+      } catch {
+        /* ignore */
+      }
+      document.documentElement.classList.toggle('dark', next === 'dark');
+      document.documentElement.setAttribute('data-theme', next);
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', next === 'dark' ? '#141414' : '#E9E4D8');
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onOffline = () => setHostOffline(true);
+    const onOnline = () => {
+      setHostOffline(false);
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
 
   // Admin profile & management
   const [adminUsername, setAdminUsername] = useState('admin');
@@ -259,6 +320,16 @@ export function App() {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
+  const [chatStage, setChatStage] = useState<string>('');
+  const [chatAttachment, setChatAttachment] = useState<{ file_id: string; filename: string; extracted_text?: string } | null>(null);
+  const [uploadingChatFile, setUploadingChatFile] = useState(false);
+  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [connectedServices, setConnectedServices] = useState<Set<string>>(new Set());
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatFileRef = useRef<HTMLInputElement | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
   const [activeConv, setActiveConv] = useState<string | null>(null);
   const [convRefresh, setConvRefresh] = useState(0);
   const [convCount, setConvCount] = useState(0);
@@ -271,7 +342,7 @@ export function App() {
   const [files, setFiles] = useState<FileItem[]>([]);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [modelsData, setModelsData] = useState<ModelsPayload | null>(null);
-  const [modelHealth, setModelHealth] = useState<Record<string, { ok: boolean; latency_ms?: number; testing?: boolean }>>({});
+  const [modelHealth, setModelHealth] = useState<Record<string, { ok: boolean; latency_ms?: number; testing?: boolean; error?: string }>>({});
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
   const [activeIntegration, setActiveIntegration] = useState<IntegrationItem | null>(null);
   const [intValues, setIntValues] = useState<Record<string, string>>({});
@@ -314,6 +385,7 @@ export function App() {
   const checkAuth = useCallback(async () => {
     try {
       const st = await apiFetch<SetupStatus>('/v1/setup/status');
+      setHostOffline(false);
       setSetupStatus(st);
       setWebClientSharing(st.web_client_sharing);
       setPublicUrl(st.public_url || '');
@@ -321,6 +393,7 @@ export function App() {
       else if (st.authenticated) setAuthState('ready');
       else setAuthState('login');
     } catch {
+      setHostOffline(true);
       setAuthState('login');
     }
   }, []);
@@ -332,7 +405,7 @@ export function App() {
   const loadAll = useCallback(async () => {
     if (authState !== 'ready') return;
     try {
-      const [h, a, t, sk, fl, us, m, ints, mems, devs, ks, br, brAudit, prof] = await Promise.all([
+      const [h, a, t, sk, fl, us, m, ints, mems, devs, ks, br, brAudit, prof, brServices] = await Promise.all([
         apiFetch<any[]>('/v1/conversations'),
         apiFetch<ApprovalItem[]>('/v1/workspace/approvals'),
         apiFetch<{ agent_tasks: AgentTaskItem[]; scheduled_jobs: ScheduledJobItem[] }>('/v1/workspace/tasks'),
@@ -347,7 +420,9 @@ export function App() {
         apiFetch<BrowserStatus>('/v1/browser/status'),
         apiFetch<any[]>('/v1/browser/audit'),
         apiFetch<{ username: string; display_name: string; version: string }>('/v1/admin/profile'),
+        apiFetch<Array<{ id: string; connected?: boolean }>>('/v1/browser/services').catch(() => []),
       ]);
+      setConnectedServices(new Set((brServices || []).filter((s) => s.connected).map((s) => s.id)));
       setConvCount(h.length);
       setApprovals(a);
       setAgentTasks(t.agent_tasks || []);
@@ -363,11 +438,13 @@ export function App() {
       setBrowserStatus(br);
       setAllowlistText((br.allowlist || []).join('\n'));
       setBrowserAudit(brAudit || []);
+      setHostOffline(false);
       setAdminUsername(prof.username || 'admin');
       setAdminDisplayName(prof.display_name || '');
       setAdminVersion(prof.version || '2.2.0');
     } catch (e: any) {
       if (String(e.message || '').includes('401')) setAuthState('login');
+      else setHostOffline(true);
     }
   }, [authState]);
 
@@ -399,29 +476,153 @@ export function App() {
     }
   }
 
+  async function uploadChatAttachment(file: File) {
+    setUploadingChatFile(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/v1/files/upload', { method: 'POST', credentials: 'include', body: fd });
+      if (!res.ok) throw new Error(`فشل رفع الملف (${res.status})`);
+      const meta = await res.json();
+      setChatAttachment({
+        file_id: meta.file_id || meta.id,
+        filename: meta.filename || file.name,
+        extracted_text: meta.extracted_text || '',
+      });
+      notify(`تم إرفاق ${file.name}`);
+    } catch (e: any) {
+      notify(e.message || 'فشل رفع المرفق');
+    } finally {
+      setUploadingChatFile(false);
+    }
+  }
+
+  async function fetchAvailableModels() {
+    if (!formBaseUrl.trim()) return;
+    setFetchingModels(true);
+    try {
+      const res = await apiFetch<{ models?: string[] }>('/v1/web/models/fetch', {
+        method: 'POST',
+        body: JSON.stringify({ base_url: formBaseUrl.trim(), api_key: formApiKey.trim() || undefined }),
+      });
+      const list = res.models || [];
+      setFetchedModels(list);
+      if (list.length > 0) {
+        setFormModel(list[0]);
+        notify(`تم جلب ${list.length} نموذج متاح`);
+      } else {
+        notify('لم يُرجع المزود قائمة نماذج');
+      }
+    } catch (e: any) {
+      notify(e.message || 'تعذر جلب النماذج');
+    } finally {
+      setFetchingModels(false);
+    }
+  }
+
+  function stopChat() {
+    if (chatAbortRef.current) {
+      chatAbortRef.current.abort();
+      chatAbortRef.current = null;
+    }
+  }
+
   async function sendChat(overrideText?: string) {
     const text = (overrideText ?? chatInput).trim();
-    if (!text || chatBusy) return;
-    if (!overrideText) setChatInput('');
+    const att = overrideText ? null : chatAttachment;
+    if ((!text && !att) || chatBusy) return;
+    if (!overrideText) {
+      setChatInput('');
+      setChatAttachment(null);
+    }
+    const displayUser = att ? (text ? `${text}\n[مرفق: ${att.filename}]` : `[مرفق: ${att.filename}]`) : text;
+    const streamMsgId = `a_${Date.now()}`;
+    const ctrl = new AbortController();
+    chatAbortRef.current = ctrl;
     setChatBusy(true);
-    setMessages((prev) => [...prev, { id: `u_${Date.now()}`, role: 'user', content: text, created_at: new Date().toISOString() }]);
+    setChatStage('جاري التفكير...');
+    setMessages((prev) => [
+      ...prev,
+      { id: `u_${Date.now()}`, role: 'user', content: displayUser, created_at: new Date().toISOString() },
+      { id: streamMsgId, role: 'assistant', content: '', created_at: new Date().toISOString() },
+    ]);
+
     try {
-      const resp = await apiFetch<{ reply: string; conversation_id?: string }>('/v1/web/chat', {
+      const res = await fetch('/v1/web/chat/stream', {
         method: 'POST',
-        body: JSON.stringify({ message: text, conversation_id: activeConv }),
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          message: text,
+          conversation_id: activeConv,
+          attachments: att ? [att] : [],
+        }),
       });
-      if (resp.conversation_id && resp.conversation_id !== activeConv) setActiveConv(resp.conversation_id);
+      if (!res.ok || !res.body) {
+        const errBody = await res.text().catch(() => '');
+        throw new Error(errBody || `HTTP ${res.status}`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let accumulated = '';
+      let finalConvId = activeConv;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const chunks = buffer.split('\n\n');
+        buffer = chunks.pop() || '';
+        for (const chunk of chunks) {
+          const line = chunk.trim();
+          if (!line.startsWith('data:')) continue;
+          try {
+            const ev = JSON.parse(line.slice(5).trim());
+            if (ev.type === 'stage' && ev.label) {
+              setChatStage(ev.label);
+            } else if (ev.type === 'delta' && ev.text) {
+              setChatStage('');
+              accumulated += ev.text;
+              const snap = accumulated;
+              setMessages((prev) => prev.map((m) => (m.id === streamMsgId ? { ...m, content: snap } : m)));
+            } else if (ev.type === 'done') {
+              if (ev.conversation_id) finalConvId = ev.conversation_id;
+              const finalReply = ev.reply || accumulated;
+              setMessages((prev) => prev.map((m) => (m.id === streamMsgId ? { ...m, content: finalReply } : m)));
+            } else if (ev.type === 'error') {
+              throw new Error(ev.message || 'تعذر إكمال الطلب');
+            }
+          } catch (parseErr: any) {
+            if (parseErr?.message && !String(parseErr.message).includes('JSON')) throw parseErr;
+          }
+        }
+      }
+
+      if (finalConvId && finalConvId !== activeConv) setActiveConv(finalConvId);
       setConvRefresh((n) => n + 1);
-      setMessages((prev) => [...prev, { id: `a_${Date.now()}`, role: 'assistant', content: resp.reply, created_at: new Date().toISOString() }]);
-      loadAll();
+      await loadAll();
     } catch (e: any) {
-      const errMsg = e.message || 'تعذر الاتصال بالنواة';
-      setMessages((prev) => [
-        ...prev,
-        { id: `e_${Date.now()}`, role: 'system', content: `تعذر إكمال الطلب: ${errMsg}`, created_at: new Date().toISOString(), error: true, retryText: text },
-      ]);
+      if (e?.name === 'AbortError') {
+        setMessages((prev) =>
+          prev
+            .map((m) => (m.id === streamMsgId ? { ...m, content: m.content ? `${m.content}\n\n*(تم إيقاف الرد)*` : '' } : m))
+            .filter((m) => !(m.id === streamMsgId && !m.content))
+        );
+        notify('تم إيقاف الرد');
+      } else {
+        const errMsg = e.message || 'تعذر الاتصال بالنواة';
+        setMessages((prev) => [
+          ...prev.filter((m) => !(m.id === streamMsgId && !m.content)),
+          { id: `e_${Date.now()}`, role: 'system', content: `تعذر إكمال الطلب: ${errMsg}`, created_at: new Date().toISOString(), error: true, retryText: text },
+        ]);
+      }
     } finally {
+      if (chatAbortRef.current === ctrl) chatAbortRef.current = null;
       setChatBusy(false);
+      setChatStage('');
     }
   }
 
@@ -446,14 +647,16 @@ export function App() {
     const key = `${entry.base_url}::${entry.model}`;
     setModelHealth((p) => ({ ...p, [key]: { ok: false, testing: true } }));
     try {
-      const r = await apiFetch<{ ok: boolean; latency_ms?: number }>('/v1/web/models/test', {
+      const r = await apiFetch<{ ok: boolean; latency_ms?: number; error?: string }>('/v1/web/models/test', {
         method: 'POST',
         body: JSON.stringify({ base_url: entry.base_url, model: entry.model, api_key: entry.api_key || undefined }),
       });
-      setModelHealth((p) => ({ ...p, [key]: { ok: r.ok, latency_ms: r.latency_ms, testing: false } }));
-      notify(r.ok ? `${entry.model}: يعمل (${r.latency_ms}ms)` : `${entry.model}: غير متصل`);
-    } catch {
-      setModelHealth((p) => ({ ...p, [key]: { ok: false, testing: false } }));
+      setModelHealth((p) => ({ ...p, [key]: { ok: r.ok, latency_ms: r.latency_ms, error: r.error, testing: false } }));
+      notify(r.ok ? `${entry.model}: متصل بنجاح (${r.latency_ms}ms)` : `${entry.model}: ${r.error || 'فشل الاتصال'}`);
+    } catch (e: any) {
+      const msg = e?.message || 'فشل الاتصال';
+      setModelHealth((p) => ({ ...p, [key]: { ok: false, error: msg, testing: false } }));
+      notify(`${entry.model}: ${msg}`);
     }
   }
 
@@ -462,10 +665,14 @@ export function App() {
     const profiles = structuredClone(modelsData.config.profiles);
     const target = profiles[formProfile] || { chain: [], tools: formProfile === 'reasoner', cloud: formProvider !== 'ollama', enabled: true };
     const presetObj = PROVIDER_CATALOG.find((p) => p.id === formProvider);
-    target.chain.push({
+    const cleanUrl = formBaseUrl.trim().replace(/\/$/, '');
+    const cleanModel = formModel.trim();
+    // استبدال أي نموذج مطابق سابقاً ووضع النموذج الجديد في المقدمة ليعمل فوراً
+    target.chain = target.chain.filter((e) => !(e.base_url.replace(/\/$/, '') === cleanUrl && e.model === cleanModel));
+    target.chain.unshift({
       provider: presetObj?.provider || 'openai_compat',
-      base_url: formBaseUrl.trim(),
-      model: formModel.trim(),
+      base_url: cleanUrl,
+      model: cleanModel,
       api_key: formApiKey.trim() || undefined,
       timeout_s: 60,
     });
@@ -476,7 +683,7 @@ export function App() {
     });
     setFormApiKey('');
     setShowAddModel(false);
-    notify('تمت إضافة النموذج بنجاح');
+    notify('تم حفظ النموذج وتفعيله بنجاح');
     loadAll();
   }
 
@@ -484,8 +691,10 @@ export function App() {
     if (!modelsData) return;
     const profiles = structuredClone(modelsData.config.profiles);
     const prof = profiles[profileName];
-    if (!prof || prof.chain.length <= 1) {
-      notify('يجب إبقاء نموذج واحد على الأقل');
+    if (!prof) return;
+    const totalModels = Object.values(profiles).reduce((acc, p) => acc + (p.chain?.length || 0), 0);
+    if (totalModels <= 1) {
+      notify('يجب إبقاء نموذج واحد على الأقل في النظام');
       return;
     }
     prof.chain.splice(entryIdx, 1);
@@ -527,24 +736,57 @@ export function App() {
     loadAll();
   }
 
+  const lastMsgLen = messages.length > 0 ? messages[messages.length - 1].content.length : 0;
+  useEffect(() => {
+    if (section === 'chat') {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [messages.length, lastMsgLen, chatBusy, chatStage, approvals.length, section]);
+
   async function decideApproval(item: ApprovalItem, decision: 'APPROVE' | 'REJECT') {
     const edited = editDrafts[item.id];
+    setApprovingId(item.id);
     try {
-      await apiFetch(`/v1/workspace/approvals/${item.id}/decide`, {
-        method: 'POST',
-        body: JSON.stringify({
-          version: item.version,
-          args_hash: item.args_hash,
-          decision,
-          edited_text: edited && edited.trim() && edited !== item.preview.draft_text ? edited.trim() : null,
-          biometric_ok: item.risk_tier === 3,
-        }),
-      });
-      notify(decision === 'APPROVE' ? 'تم الاعتماد وإرسال الأمر للتنفيذ' : 'تم الرفض');
-      loadAll();
+      const res = await apiFetch<{ status: string; result?: { ok?: boolean; error?: string; to?: string } }>(
+        `/v1/workspace/approvals/${item.id}/decide`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            version: item.version,
+            args_hash: item.args_hash,
+            decision,
+            edited_text: edited && edited.trim() && edited !== item.preview.draft_text ? edited.trim() : null,
+            biometric_ok: item.risk_tier === 3,
+          }),
+        }
+      );
+      if (decision === 'REJECT') {
+        notify('تم رفض الإجراء');
+      } else if (res.status === 'EXECUTED' || res.result?.ok) {
+        const msg = res.result?.to
+          ? `تم إرسال البريد بنجاح إلى ${res.result.to}`
+          : 'تم اعتماد وتنفيذ الإجراء بنجاح';
+        notify(msg);
+        setMessages((prev) => [
+          ...prev,
+          { id: `ok_${Date.now()}`, role: 'assistant', content: msg, created_at: new Date().toISOString() },
+        ]);
+      } else if (res.status === 'FAILED') {
+        const err = res.result?.error || 'تعذر تنفيذ الإجراء';
+        notify(`فشل التنفيذ: ${err}`);
+        setMessages((prev) => [
+          ...prev,
+          { id: `err_${Date.now()}`, role: 'system', content: `فشل التنفيذ: ${err}`, created_at: new Date().toISOString(), error: true },
+        ]);
+      } else {
+        notify('تم الاعتماد وجاري التنفيذ...');
+      }
+      await loadAll();
     } catch (e: any) {
       notify(e.message || 'تعذر تنفيذ القرار — ربما انتهت صلاحية الطلب');
       loadAll();
+    } finally {
+      setApprovingId(null);
     }
   }
 
@@ -604,7 +846,7 @@ export function App() {
       <div className="h-full flex flex-col" style={{ background: 'var(--s-bg)' }}>
         {isDesktopApp && <DesktopWindowBar />}
         <div className="flex-1 flex items-center justify-center p-6">
-          <div className="s-canvas p-8 max-w-sm w-full space-y-5">
+          <div className="s-card p-7 max-w-sm w-full space-y-5" style={{ boxShadow: 'var(--shadow-sm)' }}>
             <div className="space-y-1 text-center">
               <h1 className="text-lg font-semibold">تسجيل الدخول</h1>
               <p className="text-xs" style={{ color: 'var(--s-secondary)' }}>أدخل بيانات المدير أو استخدم مفتاح المرور</p>
@@ -638,129 +880,264 @@ export function App() {
     );
   }
 
-  const mainNav: Array<{ id: SectionId; label: string; icon: string; count?: number }> = [
-    { id: 'home', label: 'الرئيسية', icon: 'home' },
-    { id: 'chat', label: 'المحادثات', icon: 'chat', count: convCount || undefined },
-    { id: 'email', label: 'البريد الموحّد', icon: 'mail' },
-    { id: 'jobs', label: 'الوظائف والسيرة', icon: 'briefcase' },
-    { id: 'approvals', label: 'الموافقات', icon: 'check', count: pendingApprovals.length || undefined },
-    { id: 'tasks', label: 'المهام', icon: 'tasks', count: scheduledJobs.length || undefined },
-    { id: 'files', label: 'الملفات', icon: 'files', count: files.length || undefined },
-    { id: 'browser', label: 'المتصفح الدائم', icon: 'browser' },
+  const isWorkSection = section === 'tasks' || section === 'files';
+  const isSettingsSection =
+    section === 'models' ||
+    section === 'browser' ||
+    section === 'preferences' ||
+    section === 'permissions' ||
+    section === 'security' ||
+    section === 'profile';
+
+  const mainNav: Array<{ id: SectionId; label: string; icon: string; count?: number; active: boolean }> = [
+    { id: 'chat', label: 'المحادثة', icon: 'chat', count: pendingApprovals.length || convCount || undefined, active: section === 'chat' || section === 'home' },
+    { id: 'integrations', label: 'الحسابات والخدمات', icon: 'plug', active: section === 'integrations' || section === 'email' },
+    { id: 'tasks', label: 'المهام والملفات', icon: 'tasks', count: scheduledJobs.length || undefined, active: isWorkSection },
+    { id: 'jobs', label: 'الوظائف والسيرة', icon: 'briefcase', active: section === 'jobs' },
+    { id: 'models', label: 'الإعدادات', icon: 'sliders', active: isSettingsSection },
   ];
 
-  const settingsNav: Array<{ id: SectionId; label: string; icon: string; count?: number }> = [
-    { id: 'models', label: 'النماذج', icon: 'cpu', count: configuredModels.length || undefined },
-    { id: 'integrations', label: 'الإضافات', icon: 'plug', count: connectedIntegrationsCount || undefined },
-    { id: 'permissions', label: 'القيود والصلاحيات', icon: 'sliders' },
-    { id: 'preferences', label: 'التفضيلات والذاكرة', icon: 'bookmark', count: memories.length || undefined },
-    { id: 'security', label: 'الأمان والخصوصية', icon: 'shield' },
-    { id: 'profile', label: 'الملف الشخصي والإدارة', icon: 'user' },
-  ];
+  const filteredMainNav = mainNav;
+  const activeNavLabel = mainNav.find((n) => n.active)?.label || 'سند';
+  const adminInitials = (adminDisplayName || adminUsername || 'SN').trim().slice(0, 2).toUpperCase();
 
-  const q = sidebarSearch.trim().toLowerCase();
-  const filterNav = <T extends { label: string }>(items: T[]) =>
-    q ? items.filter((i) => i.label.toLowerCase().includes(q)) : items;
+  const renderSidebarBody = (isMobileDrawer: boolean) => (
+    <>
+      {/* Signature Zen "Quick Create" Primary CTA (matches screenshot 100%) */}
+      <div className={`flex items-center gap-1.5 mb-4 w-full ${!isMobileDrawer && sidebarCollapsed ? 'justify-center' : ''}`}>
+        {(isMobileDrawer || !sidebarCollapsed) ? (
+          <Button
+            size="sm"
+            onClick={() => {
+              setSection('chat');
+              openConversation(null);
+              setMobileMenuOpen(false);
+            }}
+            className="flex-1 min-w-0 justify-start gap-2.5 h-9 rounded-lg text-[13.5px] font-semibold shadow-2xs"
+          >
+            <CirclePlus data-icon="inline-start" />
+            <span>محادثة جديدة</span>
+          </Button>
+        ) : (
+          <Button
+            size="icon-sm"
+            onClick={() => {
+              setSection('chat');
+              openConversation(null);
+            }}
+            title="محادثة جديدة"
+            aria-label="محادثة جديدة"
+            className="rounded-lg shadow-2xs"
+          >
+            <Plus />
+          </Button>
+        )}
+        {isMobileDrawer && (
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="إغلاق القائمة"
+            className="size-9 rounded-lg flex items-center justify-center shrink-0 s-row"
+            style={{ color: 'var(--s-secondary)' }}
+          >
+            <X size={16} />
+          </button>
+        )}
+      </div>
 
-  const filteredMainNav = filterNav(mainNav);
-  const filteredSettingsNav = filterNav(settingsNav);
+      {/* Clean 5-Item Navigation */}
+      <nav className="space-y-1 w-full shrink-0" aria-label="التنقل الرئيسي">
+        {filteredMainNav.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            title={item.label}
+            data-active={item.active}
+            onClick={() => {
+              setSection(item.id);
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center s-nav-item ${
+              !isMobileDrawer && sidebarCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2 text-[13.5px]'
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <Icon name={item.icon} size={16} />
+              {(isMobileDrawer || !sidebarCollapsed) && <span>{item.label}</span>}
+            </span>
+            {(isMobileDrawer || !sidebarCollapsed) && item.count ? (
+              <span className="text-xs font-mono px-1.5 py-0.5 rounded-md" style={{ color: 'var(--s-muted)' }}>
+                {item.count}
+              </span>
+            ) : null}
+          </button>
+        ))}
+      </nav>
+
+      {/* Integrated Conversations History */}
+      {(isMobileDrawer || !sidebarCollapsed) && (
+        <>
+          <Separator className="my-3.5" />
+          <ConversationsPanel
+            activeId={activeConv}
+            refreshKey={convRefresh}
+            onSelect={(id) => {
+              setSection('chat');
+              openConversation(id);
+              setMobileMenuOpen(false);
+            }}
+          />
+        </>
+      )}
+
+      {/* Sidebar Footer Account Identity + Theme Toggle (matches dashboard-01 footer) */}
+      <div className={`mt-auto pt-3 border-t border-sidebar-border w-full flex items-center gap-2 ${!isMobileDrawer && sidebarCollapsed ? 'flex-col justify-center' : 'justify-between'}`}>
+        {(isMobileDrawer || !sidebarCollapsed) && (
+          <button
+            type="button"
+            onClick={() => {
+              setSection('profile');
+              setMobileMenuOpen(false);
+            }}
+            className="flex items-center gap-2.5 min-w-0 flex-1 px-1.5 py-1.5 rounded-lg s-row text-right"
+          >
+            <div className="size-8 rounded-lg bg-secondary text-secondary-foreground border border-border/70 flex items-center justify-center text-xs font-semibold shrink-0 font-mono">
+              {adminInitials}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] font-semibold truncate leading-tight">
+                {adminDisplayName || adminUsername}
+              </div>
+              <div className="text-xs truncate leading-tight mt-0.5 font-mono" style={{ color: 'var(--s-muted)' }}>
+                @{adminUsername}
+              </div>
+            </div>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={toggleTheme}
+          title={theme === 'dark' ? 'التبديل إلى الوضع الفاتح' : 'التبديل إلى الوضع الداكن'}
+          aria-label={theme === 'dark' ? 'التبديل إلى الوضع الفاتح' : 'التبديل إلى الوضع الداكن'}
+          className="size-8 rounded-lg flex items-center justify-center shrink-0 s-row"
+          style={{ color: 'var(--s-secondary)' }}
+        >
+          {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+        </button>
+      </div>
+    </>
+  );
 
   return (
-    <div className="h-full flex p-3 gap-3 overflow-hidden" style={{ background: 'var(--s-bg)' }}>
-      {/* COLLAPSIBLE RIGHT SIDEBAR — Clean, no brand logo/text, no bottom status pill */}
+    <div className="h-full flex md:p-2 md:gap-2 overflow-hidden" style={{ background: 'var(--s-sidebar)' }}>
+      {/* LAYER 0 — DESKTOP SIDEBAR SHELL */}
       <aside
-        className={`shrink-0 flex flex-col py-3 px-2 select-none transition-all duration-150 ${
-          sidebarCollapsed ? 'w-[68px] items-center' : 'w-64'
+        className={`hidden md:flex shrink-0 flex-col py-2.5 px-2 select-none transition-[width] duration-150 ease-out ${
+          sidebarCollapsed ? 'w-[54px] items-center' : 'w-[248px]'
         }`}
+        style={{ background: 'var(--s-sidebar)' }}
       >
-        {/* Top Row: Search + Collapse Toggle */}
-        <div className={`flex items-center gap-2 mb-5 w-full ${sidebarCollapsed ? 'justify-center' : 'px-1'}`}>
-          {!sidebarCollapsed && (
-            <div className="relative flex-1">
-              <span className="absolute right-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--s-muted)' }}>
-                <Icon name="search" size={15} />
-              </span>
-              <input
-                value={sidebarSearch}
-                onChange={(e) => setSidebarSearch(e.target.value)}
-                placeholder="بحث..."
-                className="w-full pr-8 pl-3 py-2 text-sm s-input"
-              />
-            </div>
-          )}
-          <button
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            title={sidebarCollapsed ? 'توسيع الشريط الجانبي' : 'تصغير الشريط الجانبي'}
-            aria-label={sidebarCollapsed ? 'توسيع الشريط الجانبي' : 'تصغير الشريط الجانبي'}
-            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 s-row"
-            style={{ color: 'var(--s-secondary)', border: '1px solid var(--s-border)', background: 'var(--s-surface)' }}
-          >
-            <Icon name="sidebar" size={16} />
-          </button>
-        </div>
-
-        {/* Main Navigation */}
-        <nav className="space-y-1 w-full overflow-y-auto flex-1">
-          {filteredMainNav.map((item) => (
-            <button
-              key={item.id}
-              title={item.label}
-              data-active={section === item.id}
-              onClick={() => setSection(item.id)}
-              className={`w-full flex items-center s-nav-item ${
-                sidebarCollapsed ? 'justify-center p-2.5' : 'justify-between px-3.5 py-2.5 text-sm'
-              }`}
-            >
-              <span className="flex items-center gap-3">
-                <Icon name={item.icon} />
-                {!sidebarCollapsed && <span>{item.label}</span>}
-              </span>
-              {!sidebarCollapsed && item.count ? (
-                <span className="text-xs px-2 py-0.5 rounded-full" style={{ background: 'var(--s-surface)', color: 'var(--s-secondary)' }}>
-                  {item.count}
-                </span>
-              ) : null}
-            </button>
-          ))}
-
-          {/* Settings Group */}
-          {filteredSettingsNav.length > 0 && (
-            <>
-              {!sidebarCollapsed ? (
-                <div className="mt-6 mb-2 px-3.5 text-xs font-medium" style={{ color: 'var(--s-muted)' }}>الإعدادات</div>
-              ) : (
-                <div className="my-4 w-7 mx-auto" style={{ borderTop: '1px solid var(--s-border)' }} />
-              )}
-              <div className="space-y-1">
-                {filteredSettingsNav.map((item) => (
-                  <button
-                    key={item.id}
-                    title={item.label}
-                    data-active={section === item.id}
-                    onClick={() => setSection(item.id)}
-                    className={`w-full flex items-center s-nav-item ${
-                      sidebarCollapsed ? 'justify-center p-2.5' : 'justify-between px-3.5 py-2.5 text-sm'
-                    }`}
-                  >
-                    <span className="flex items-center gap-3">
-                      <Icon name={item.icon} />
-                      {!sidebarCollapsed && <span>{item.label}</span>}
-                    </span>
-                    {!sidebarCollapsed && item.count ? (
-                      <span className="text-xs" style={{ color: 'var(--s-muted)' }}>{item.count}</span>
-                    ) : null}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </nav>
+        {renderSidebarBody(false)}
       </aside>
 
-      {/* INSET ROUNDED MAIN CANVAS */}
-      <main className="flex-1 s-canvas flex flex-col overflow-hidden min-w-0 relative">
-        {/* Frameless Windows Desktop In-App Window Controls (Far-left in RTL, Far-right in LTR) */}
+      {/* MOBILE DRAWER SIDEBAR */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 flex md:hidden"
+          style={{ background: 'color-mix(in oklch, var(--shadow-color) 55%, transparent)' }}
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <aside
+            className="w-[272px] max-w-[82vw] h-full flex flex-col py-3 px-3 border-l border-sidebar-border"
+            style={{ background: 'var(--s-sidebar)', boxShadow: 'var(--shadow-lg)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {renderSidebarBody(true)}
+          </aside>
+        </div>
+      )}
+
+      {/* LAYER 1 — FLOATING INSET ROUNDED MAIN PANEL (shadcn SidebarInset) */}
+      <main className="flex-1 s-inset-panel md:rounded-xl flex flex-col overflow-hidden min-w-0 relative">
+        {/* Frameless Windows Desktop In-App Window Controls */}
         {isDesktopApp && <DesktopWindowBar />}
+
+        {/* Unified 48px Integrated Top Header Bar (matches screenshot header 100%) */}
+        <header className="h-12 shrink-0 border-b border-border/75 px-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="فتح القائمة"
+              className="flex md:hidden size-8 rounded-md items-center justify-center s-row"
+              style={{ color: 'var(--s-secondary)' }}
+            >
+              <Menu size={17} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((c) => !c)}
+              title={sidebarCollapsed ? 'توسيع الشريط الجانبي' : 'تصغير الشريط الجانبي'}
+              aria-label={sidebarCollapsed ? 'توسيع الشريط الجانبي' : 'تصغير الشريط الجانبي'}
+              className="hidden md:flex size-8 rounded-md items-center justify-center s-row"
+              style={{ color: 'var(--s-secondary)' }}
+            >
+              <Icon name="sidebar" size={16} />
+            </button>
+            <Separator orientation="vertical" className="h-4 mx-0.5" />
+            <span className="text-sm font-semibold truncate">{activeNavLabel}</span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {isWorkSection && (
+              <div className="s-tabs-track">
+                <button
+                  type="button"
+                  data-active={section === 'tasks'}
+                  onClick={() => setSection('tasks')}
+                  className="s-tab"
+                >
+                  المهام ({scheduledJobs.length})
+                </button>
+                <button
+                  type="button"
+                  data-active={section === 'files'}
+                  onClick={() => setSection('files')}
+                  className="s-tab"
+                >
+                  الملفات ({files.length})
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'الوضع الفاتح' : 'الوضع الداكن'}
+              className="flex md:hidden size-8 rounded-md items-center justify-center s-row"
+              style={{ color: 'var(--s-secondary)' }}
+            >
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+          </div>
+        </header>
+
+        {/* Host Offline Banner */}
+        {hostOffline && (
+          <div
+            role="alert"
+            className="px-4 py-2.5 border-b flex items-center justify-between gap-3 text-xs"
+            style={{ background: 'var(--s-danger-bg)', borderColor: 'color-mix(in oklch, var(--destructive) 30%, transparent)', color: 'var(--s-danger)' }}
+          >
+            <span className="flex items-center gap-2 font-medium">
+              <WifiOff size={14} />
+              <span>تعذر الاتصال بالخادم المحلي — تأكد من تشغيل نواة سند</span>
+            </span>
+            <Button size="xs" variant="outline" onClick={() => { checkAuth(); loadAll(); }}>
+              إعادة الاتصال
+            </Button>
+          </div>
+        )}
+
         {/* HOME */}
         {section === 'home' && (
           <div className="flex-1 overflow-y-auto p-8">
@@ -851,109 +1228,224 @@ export function App() {
           </div>
         )}
 
-        {/* CHAT */}
+        {/* CHAT — Claude Code / Antigravity Reading & Composing Experience */}
         {section === 'chat' && (
-          <div className="flex-1 flex overflow-hidden">
-          <ConversationsPanel activeId={activeConv} refreshKey={convRefresh} onSelect={openConversation} />
-          <div className="flex-1 flex flex-col overflow-hidden">
-            <div className="flex-1 overflow-y-auto px-6 py-8">
-              <div className="max-w-[740px] mx-auto space-y-6">
+          <div className="flex-1 flex flex-col overflow-hidden min-w-0">
+            <div className="flex-1 overflow-y-auto px-5 sm:px-8 pt-8 pb-6">
+              <div className="max-w-[760px] mx-auto w-full min-w-0 space-y-6">
                 {convLoading ? (
-                  <div className="py-24 text-center text-sm" style={{ color: 'var(--s-secondary)' }}>جاري فتح المحادثة…</div>
+                  <div className="py-24 flex items-center justify-center gap-2 text-sm" style={{ color: 'var(--s-secondary)' }}>
+                    <Spinner />
+                    <span>جاري فتح المحادثة...</span>
+                  </div>
                 ) : messages.length === 0 ? (
-                  <div className="py-24 text-center space-y-2">
-                    <h1 className="text-xl font-semibold">بماذا أساعدك اليوم؟</h1>
-                    <p className="text-sm" style={{ color: 'var(--s-secondary)' }}>اكتب طلبك بالأسفل وسأبدأ فوراً.</p>
+                  <div className="py-20 text-center space-y-7">
+                    <div className="space-y-2">
+                      <h1 className="text-2xl font-semibold tracking-tight">بماذا أساعدك اليوم؟</h1>
+                      <p className="text-sm" style={{ color: 'var(--s-secondary)' }}>
+                        بريدك، رسائلك، وظائفك، بحث الويب، وملفاتك في مكان واحد.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-right max-w-xl mx-auto">
+                      {[
+                        { title: 'ملخص البريد', prompt: 'وش آخر الإيميلات المهمة اللي وصلتني اليوم؟' },
+                        { title: 'الوظائف والأخبار', prompt: 'ابحث لي عن أفضل الوظائف المناسبة لسيرتي وأحدث أخبار التوظيف اليوم' },
+                        { title: 'الرسائل والإشعارات', prompt: 'وش آخر الرسائل والإشعارات اللي وصلتني؟' },
+                        { title: 'بحث حي في الويب', prompt: 'عطني أهم أخبار التقنية والذكاء الاصطناعي اليوم باختصار' },
+                      ].map((s) => (
+                        <button
+                          key={s.title}
+                          type="button"
+                          onClick={() => sendChat(s.prompt)}
+                          className="s-card s-card-interactive px-4 py-3.5 text-right"
+                        >
+                          <div className="text-[13.5px] font-semibold">{s.title}</div>
+                          <div className="text-xs mt-1 line-clamp-1" style={{ color: 'var(--s-muted)' }}>{s.prompt}</div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 ) : (
                   messages.map((m) =>
                     m.role === 'user' ? (
                       <div key={m.id} className="flex justify-start">
-                        <div className="px-4 py-2.5 rounded-2xl max-w-[82%] whitespace-pre-wrap text-[15px] s-card">{m.content}</div>
+                        <div
+                          className="px-4 py-2.5 rounded-lg max-w-[85%] whitespace-pre-wrap text-[15px] leading-relaxed"
+                          style={{ background: 'var(--s-surface-2)', border: '1px solid var(--s-border)', color: 'var(--s-text)' }}
+                        >
+                          {m.content}
+                        </div>
                       </div>
                     ) : m.error ? (
-                      <div key={m.id} className="s-card p-4 flex items-center justify-between gap-3" style={{ borderColor: 'var(--s-danger)' }}>
-                        <span className="text-sm" style={{ color: 'var(--s-danger)' }}>{m.content}</span>
+                      <div
+                        key={m.id}
+                        className="px-4 py-3 flex items-center justify-between gap-3"
+                        style={{
+                          background: 'var(--s-danger-bg)',
+                          border: '1px solid color-mix(in oklch, var(--destructive) 32%, transparent)',
+                          borderRadius: 'var(--radius)',
+                        }}
+                      >
+                        <span className="text-[13.5px] leading-relaxed min-w-0 break-words" style={{ color: 'var(--s-danger)' }}>
+                          {m.content}
+                        </span>
                         {m.retryText && (
-                          <button onClick={() => sendChat(m.retryText)} className="px-3.5 py-1.5 text-xs s-btn-ghost shrink-0">إعادة المحاولة</button>
+                          <Button size="sm" variant="secondary" onClick={() => sendChat(m.retryText)}>
+                            إعادة المحاولة
+                          </Button>
                         )}
                       </div>
                     ) : (
-                      <div key={m.id} className="px-1">
-                        <MessageContent text={m.content} />
+                      <div key={m.id} className="min-w-0 max-w-full">
+                        <MessageContent
+                          text={m.content}
+                          connectedServices={connectedServices}
+                          onResumePrompt={(p) => sendChat(p)}
+                          onNotify={notify}
+                        />
                       </div>
                     )
                   )
                 )}
-                {chatBusy && <div className="text-sm px-1" style={{ color: 'var(--s-secondary)' }}>جاري الكتابة...</div>}
-              </div>
-            </div>
-            <div className="p-4">
-              <div className="max-w-[740px] mx-auto flex items-end gap-2 p-2 rounded-2xl s-card">
-                <textarea
-                  rows={1}
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); } }}
-                  placeholder="اكتب رسالتك..."
-                  className="flex-1 bg-transparent resize-none border-0 outline-none px-3 py-2 text-[15px]"
-                  style={{ color: 'var(--s-text)' }}
-                />
-                <button disabled={chatBusy || !chatInput.trim()} onClick={() => sendChat()} className="w-10 h-10 flex items-center justify-center s-btn-primary shrink-0" aria-label="إرسال">
-                  <Icon name="send" />
-                </button>
-              </div>
-            </div>
-          </div>
-          </div>
-        )}
 
-        {/* APPROVALS */}
-        {section === 'approvals' && (
-          <div className="flex-1 overflow-y-auto p-8">
-            <div className="max-w-3xl mx-auto space-y-5">
-              <h1 className="text-2xl font-semibold">الموافقات</h1>
-              {approvals.length === 0 ? (
-                <p className="text-sm" style={{ color: 'var(--s-muted)' }}>لا توجد طلبات موافقة.</p>
-              ) : (
-                approvals.map((a) => (
-                  <div key={a.id} className="s-card p-5 space-y-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-semibold">{a.preview.title || a.kind}</div>
-                        {a.preview.recipient?.name && <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>إلى: {a.preview.recipient.name}</div>}
-                      </div>
-                      <span className="text-xs px-3 py-1 rounded-full" style={{ background: 'var(--s-canvas)', color: 'var(--s-secondary)' }}>{a.status}</span>
+                {chatBusy && chatStage && (
+                  <div className="flex items-center gap-2.5 py-1 text-[13px]" style={{ color: 'var(--s-secondary)' }}>
+                    <Spinner />
+                    <span>{chatStage}</span>
+                  </div>
+                )}
+
+                {/* بطاقات الموافقة البشرية (HITL) تظهر مباشرة داخل المحادثة */}
+                {(() => {
+                  const scopedApprovals = pendingApprovals.filter((a) => {
+                    const cid = (a.preview as any)?.conversation_id;
+                    if (!cid) return true;
+                    return !activeConv || cid === activeConv;
+                  });
+                  if (scopedApprovals.length === 0) return null;
+                  return (
+                    <div className="space-y-3 pt-2">
+                      {scopedApprovals.slice(0, 3).map((a) => (
+                        <div key={a.id} className="s-card p-4 space-y-3" style={{ borderColor: 'var(--s-border-strong)' }}>
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="text-sm font-semibold">{a.preview?.title || a.kind}</div>
+                              {a.preview?.recipient?.name && (
+                                <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>
+                                  إلى: {a.preview.recipient.name} {(a.preview.recipient as any).phone ? `(${(a.preview.recipient as any).phone})` : ''}
+                                </div>
+                              )}
+                            </div>
+                            <Badge variant="outline">بانتظار اعتمادك</Badge>
+                          </div>
+                          <textarea
+                            rows={3}
+                            value={editDrafts[a.id] ?? a.preview?.draft_text ?? ''}
+                            onChange={(e) => setEditDrafts((p) => ({ ...p, [a.id]: e.target.value }))}
+                            className="w-full p-3 text-sm s-input"
+                          />
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <Button size="sm" variant="ghost" onClick={() => requestRewriteInChat(a, 'مختصر جداً')}>مختصر</Button>
+                              <Button size="sm" variant="ghost" onClick={() => requestRewriteInChat(a, 'رسمي ومهني')}>رسمي</Button>
+                              <Button size="sm" variant="ghost" onClick={() => requestRewriteInChat(a, 'ودي ولطيف')}>ودي</Button>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Button
+                                size="sm"
+                                disabled={approvingId === a.id}
+                                onClick={() => decideApproval(a, 'APPROVE')}
+                              >
+                                {approvingId === a.id ? 'جاري الإرسال...' : 'اعتماد وإرسال'}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="destructive"
+                                disabled={approvingId === a.id}
+                                onClick={() => decideApproval(a, 'REJECT')}
+                              >
+                                رفض
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                    <textarea
-                      rows={3}
-                      value={editDrafts[a.id] ?? a.preview.draft_text ?? ''}
-                      onChange={(e) => setEditDrafts((p) => ({ ...p, [a.id]: e.target.value }))}
-                      readOnly={a.status !== 'PENDING_APPROVAL'}
-                      className="w-full p-3.5 text-sm s-input"
-                    />
-                    {a.result?.error && (
-                      <div className="text-xs px-3 py-2 rounded-xl" style={{ background: 'var(--s-danger-bg)', color: 'var(--s-danger)' }}>
-                        {a.result.error}
-                      </div>
-                    )}
-                    {a.status === 'PENDING_APPROVAL' && (
-                      <div className="space-y-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs" style={{ color: 'var(--s-muted)' }}>إعادة صياغة:</span>
-                          <button onClick={() => requestRewriteInChat(a, 'مختصر جداً')} className="px-3 py-1 text-xs s-btn-ghost">مختصر</button>
-                          <button onClick={() => requestRewriteInChat(a, 'رسمي ومهني')} className="px-3 py-1 text-xs s-btn-ghost">رسمي</button>
-                          <button onClick={() => requestRewriteInChat(a, 'ودي ولطيف')} className="px-3 py-1 text-xs s-btn-ghost">ودي</button>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <button onClick={() => decideApproval(a, 'APPROVE')} className="px-5 py-2 text-sm s-btn-primary">اعتماد وإرسال</button>
-                          <button onClick={() => decideApproval(a, 'REJECT')} className="px-4 py-2 text-sm s-btn-danger mr-auto">رفض</button>
-                        </div>
-                      </div>
+                  );
+                })()}
+                <div ref={chatEndRef} />
+              </div>
+            </div>
+
+            {/* Claude / Antigravity Stacked Clean Composer */}
+            <div className="px-5 sm:px-8 pb-5 pt-2">
+              <div className="max-w-[760px] mx-auto w-full space-y-2">
+                {(chatAttachment || uploadingChatFile) && (
+                  <div className="flex items-center justify-between px-3.5 py-2 text-xs s-card">
+                    <span>{uploadingChatFile ? 'جاري رفع الملف...' : `مرفق جاهز: ${chatAttachment?.filename}`}</span>
+                    {!uploadingChatFile && (
+                      <Button size="sm" variant="ghost" onClick={() => setChatAttachment(null)}>إزالة</Button>
                     )}
                   </div>
-                ))
-              )}
+                )}
+                <div
+                  className="s-card px-4 pt-3 pb-2.5 space-y-2"
+                  style={{ boxShadow: 'var(--shadow-sm)' }}
+                >
+                  <input
+                    ref={chatFileRef}
+                    type="file"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) uploadChatAttachment(f);
+                      e.target.value = '';
+                    }}
+                  />
+                  <textarea
+                    rows={2}
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); } }}
+                    placeholder="اكتب رسالتك لسند..."
+                    className="w-full bg-transparent resize-none border-0 outline-none px-1 text-[15px] leading-relaxed max-h-44"
+                    style={{ color: 'var(--s-text)' }}
+                  />
+                  <div className="flex items-center justify-between pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => chatFileRef.current?.click()}
+                      disabled={uploadingChatFile || chatBusy}
+                      title="إرفاق مستند أو صورة"
+                      aria-label="إرفاق ملف"
+                      className="w-8 h-8 flex items-center justify-center rounded-lg s-row"
+                      style={{ color: 'var(--s-secondary)' }}
+                    >
+                      <Paperclip size={16} />
+                    </button>
+
+                    {chatBusy ? (
+                      <Button
+                        size="icon-sm"
+                        variant="destructive"
+                        onClick={stopChat}
+                        aria-label="إيقاف الرد"
+                      >
+                        <Square fill="currentColor" />
+                      </Button>
+                    ) : (
+                      <Button
+                        size="icon-sm"
+                        disabled={!chatInput.trim() && !chatAttachment}
+                        onClick={() => sendChat()}
+                        aria-label="إرسال"
+                      >
+                        <ArrowUp />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -1086,14 +1578,15 @@ export function App() {
           </div>
         )}
 
-        {/* EMAIL HUB (MULTI-ACCOUNT) */}
-        {section === 'email' && (
-          <EmailHub
+        {/* SERVICES & ACCOUNTS HUB (Google, Microsoft, WhatsApp, Telegram, LinkedIn, Adobe + Direct Sign-In & Multi-Account Email) */}
+        {(section === 'integrations' || section === 'email') && (
+          <ServicesHub
             onNotify={notify}
             onAskSanad={(prompt) => {
               setSection('chat');
               sendChat(prompt);
             }}
+            onOpenBrowser={() => setSection('browser')}
           />
         )}
 
@@ -1108,617 +1601,832 @@ export function App() {
           />
         )}
 
-        {/* PRIVATE BROWSER */}
-        {section === 'browser' && (
-          <div className="flex-1 overflow-y-auto p-8">
-            <div className="max-w-3xl mx-auto space-y-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-semibold">المتصفح الدائم المعزول</h1>
-                  <p className="text-sm mt-0.5" style={{ color: 'var(--s-secondary)' }}>سجّل الدخول مرة واحدة عبر «استلام التحكم» لتبقى جلسات واتساب ويب وتيليجرام وLinkedIn محفوظة للوكيل.</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  {browserStatus.running && (
-                    <button
-                      onClick={async () => {
-                        const r = await apiFetch<{ ok: boolean }>('/v1/browser/save-state', { method: 'POST' });
-                        notify(r.ok ? 'تم حفظ جلسات تسجيل الدخول بنجاح' : 'تعذر حفظ الجلسة');
-                      }}
-                      className="px-4 py-2 text-xs s-btn-ghost"
-                    >
-                      حفظ الجلسة
-                    </button>
-                  )}
-                  {browserStatus.running ? (
-                    <button onClick={async () => { await apiFetch('/v1/browser/stop', { method: 'POST' }); setBrowserFrame(null); notify('تم إيقاف المتصفح وحفظ الجلسة'); loadAll(); }} className="px-4 py-2 text-xs s-btn-danger">إيقاف</button>
-                  ) : (
-                    <button onClick={async () => { await apiFetch('/v1/browser/start', { method: 'POST' }); notify('تم تشغيل المتصفح الدائم'); loadAll(); refreshBrowserFrame(); }} className="px-4 py-2 text-xs s-btn-primary">تشغيل المتصفح</button>
-                  )}
-                </div>
+        {/* EXECUTIVE 2-COLUMN SETTINGS WORKSPACE */}
+        {isSettingsSection && (
+          <div className="flex-1 flex flex-col md:flex-row overflow-hidden min-h-0">
+            {/* Settings Secondary Navigation Rail */}
+            <aside
+              className="md:w-[224px] shrink-0 border-b md:border-b-0 md:border-l p-3 md:py-5 md:px-3.5 overflow-x-auto md:overflow-y-auto"
+              style={{ borderColor: 'var(--s-border)', background: 'color-mix(in oklch, var(--sidebar) 45%, var(--background) 55%)' }}
+            >
+              <div className="hidden md:block px-2.5 pb-4">
+                <h2 className="text-sm font-semibold tracking-tight">إعدادات النظام</h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--s-muted)' }}>التحكم بالمحرك والأمان والحساب</p>
               </div>
 
-              {/* Quick-Connect Services Bar */}
-              <div className="flex flex-wrap gap-2">
-                {[
-                  { label: 'WhatsApp Web', url: 'https://web.whatsapp.com' },
-                  { label: 'Telegram Web', url: 'https://web.telegram.org/k/' },
-                  { label: 'LinkedIn', url: 'https://www.linkedin.com/jobs/' },
-                  { label: 'Gmail', url: 'https://mail.google.com' },
-                  { label: 'Outlook', url: 'https://outlook.live.com/mail/' },
-                  { label: 'جدارات', url: 'https://jadarat.sa' },
-                ].map((qLink) => (
-                  <button
-                    key={qLink.label}
-                    onClick={async () => {
-                      setBrowserUrl(qLink.url);
-                      try {
-                        await apiFetch('/v1/browser/navigate', { method: 'POST', body: JSON.stringify({ url: qLink.url }) });
-                        notify(`تم فتح ${qLink.label}`);
-                        refreshBrowserFrame();
-                        loadAll();
-                      } catch (e: any) {
-                        notify(e.message || `تعذر فتح ${qLink.label}`);
-                      }
-                    }}
-                    className="px-3.5 py-1.5 text-xs s-btn-ghost"
-                  >
-                    {qLink.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="s-card p-5 space-y-4">
-                <div className="flex items-center gap-2">
-                  <input
-                    value={browserUrl}
-                    onChange={(e) => setBrowserUrl(e.target.value)}
-                    placeholder="https://example.com"
-                    dir="ltr"
-                    className="flex-1 px-3.5 py-2 text-sm s-input font-mono"
-                  />
-                  <button
-                    onClick={async () => {
-                      if (!browserUrl.trim()) return;
-                      try {
-                        await apiFetch('/v1/browser/navigate', { method: 'POST', body: JSON.stringify({ url: browserUrl.trim() }) });
-                        notify('تم الانتقال للرابط');
-                        refreshBrowserFrame();
-                        loadAll();
-                      } catch (e: any) {
-                        notify(e.message || 'تعذر فتح الرابط');
-                      }
-                    }}
-                    className="px-4 py-2 text-sm s-btn-primary shrink-0"
-                  >
-                    انتقال
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={async () => {
-                      const next = !browserStatus.human_control;
-                      await apiFetch('/v1/browser/takeover', { method: 'POST', body: JSON.stringify({ enabled: next, record_skill: false }) });
-                      notify(next ? 'تم استلام التحكم اليدوي' : 'تمت إعادة التحكم للمساعد');
-                      loadAll();
-                    }}
-                    className={browserStatus.human_control ? 'px-4 py-1.5 text-xs s-btn-primary' : 'px-4 py-1.5 text-xs s-btn-ghost'}
-                  >
-                    {browserStatus.human_control ? 'إنهاء استلام التحكم' : 'استلام التحكم (QR / تسجيل دخول)'}
-                  </button>
-                  <button onClick={refreshBrowserFrame} className="px-4 py-1.5 text-xs s-btn-ghost">تحديث العرض</button>
-                </div>
-
-                {browserFrame ? (
-                  <img src={`data:image/png;base64,${browserFrame}`} alt="بث المتصفح" className="w-full rounded-xl border" style={{ borderColor: 'var(--s-border)' }} />
-                ) : (
-                  <div className="h-48 rounded-xl flex items-center justify-center text-xs" style={{ background: 'var(--s-canvas)', color: 'var(--s-muted)', border: '1px solid var(--s-border)' }}>
-                    {browserStatus.running ? 'اضغط "تحديث العرض" لعرض الصفحة الحالية' : 'شغّل المتصفح المعزول للبدء'}
+              <div className="flex md:flex-col gap-1 md:gap-5">
+                <div className="flex md:flex-col gap-1">
+                  <div className="hidden md:block px-2.5 pb-1 text-[11px] font-medium" style={{ color: 'var(--s-muted)' }}>
+                    الذكاء والنظام
                   </div>
-                )}
-              </div>
-
-              {browserAudit.length > 0 && (
-                <div className="s-card p-5 space-y-2">
-                  <h2 className="text-sm font-semibold px-2">سجل خطوات المتصفح</h2>
-                  {browserAudit.slice(0, 10).map((b) => (
-                    <div key={b.id} className="s-row px-3.5 py-2 flex items-center justify-between text-xs">
-                      <span className="truncate font-mono" dir="ltr">{b.action} · {b.url}</span>
-                      <span style={{ color: 'var(--s-muted)' }}>{b.actor}</span>
-                    </div>
+                  {[
+                    { id: 'models' as SectionId, label: 'النماذج والمزودون', IconComp: Cpu },
+                    { id: 'browser' as SectionId, label: 'المتصفح المعزول', IconComp: Globe },
+                    { id: 'preferences' as SectionId, label: 'الذاكرة والتفضيلات', IconComp: SlidersHorizontal },
+                  ].map(({ id, label, IconComp }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      data-active={section === id}
+                      onClick={() => setSection(id)}
+                      className="s-nav-item flex items-center gap-2.5 px-3 py-2 text-[13px] whitespace-nowrap text-right"
+                    >
+                      <IconComp size={15} />
+                      <span>{label}</span>
+                    </button>
                   ))}
                 </div>
-              )}
-            </div>
-          </div>
-        )}
 
-        {/* MODELS */}
-        {section === 'models' && (
-          <div className="flex-1 overflow-y-auto p-8">
-            <div className="max-w-3xl mx-auto space-y-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-semibold">النماذج</h1>
-                  <p className="text-sm mt-0.5" style={{ color: 'var(--s-secondary)' }}>DeepSeek · Claude · OpenAI · Gemini · OpenRouter · Groq · Ollama</p>
-                </div>
-                <button onClick={() => setShowAddModel((v) => !v)} className="px-4 py-2 text-sm s-btn-primary">
-                  {showAddModel ? 'إغلاق' : 'إضافة نموذج'}
-                </button>
-              </div>
-
-              {showAddModel && (
-                <div className="s-card p-5 space-y-4">
-                  <div className="flex flex-wrap gap-2">
-                    {PROVIDER_CATALOG.map((p) => (
-                      <button
-                        key={p.id}
-                        onClick={() => {
-                          setFormProvider(p.id);
-                          setFormBaseUrl(p.base_url);
-                          setFormModel(p.models[0]);
-                        }}
-                        className={`px-3.5 py-2 text-xs flex items-center gap-2 ${formProvider === p.id ? 's-btn-primary' : 's-btn-ghost'}`}
-                      >
-                        <ProviderBrandIcon id={p.id} size={15} />
-                        <span>{p.name}</span>
-                      </button>
-                    ))}
+                <div className="flex md:flex-col gap-1">
+                  <div className="hidden md:block px-2.5 pb-1 text-[11px] font-medium" style={{ color: 'var(--s-muted)' }}>
+                    الأمان والإدارة
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <select value={formProfile} onChange={(e) => setFormProfile(e.target.value as 'reasoner' | 'fast')} className="px-3.5 py-2.5 text-sm s-input">
-                      <option value="reasoner">نموذج المهام الرئيسي (Reasoner)</option>
-                      <option value="fast">النموذج السريع (Fast)</option>
-                    </select>
-                    <input value={formModel} onChange={(e) => setFormModel(e.target.value)} placeholder="معرف النموذج (مثل deepseek-chat)" dir="ltr" className="px-3.5 py-2.5 text-sm s-input font-mono" />
-                    <input value={formBaseUrl} onChange={(e) => setFormBaseUrl(e.target.value)} placeholder="Base URL" dir="ltr" className="sm:col-span-2 px-3.5 py-2.5 text-sm s-input font-mono" />
-                    <input type="password" value={formApiKey} onChange={(e) => setFormApiKey(e.target.value)} placeholder="API Key (يحفظ مشفراً)" dir="ltr" className="sm:col-span-2 px-3.5 py-2.5 text-sm s-input font-mono" />
-                  </div>
-                  <button onClick={addModel} className="px-5 py-2 text-sm s-btn-primary">حفظ النموذج</button>
+                  {[
+                    { id: 'permissions' as SectionId, label: 'القيود والصلاحيات', IconComp: ShieldCheck },
+                    { id: 'security' as SectionId, label: 'الأمان والأجهزة', IconComp: Lock },
+                    { id: 'profile' as SectionId, label: 'الحساب والتحديثات', IconComp: UserCog },
+                  ].map(({ id, label, IconComp }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      data-active={section === id}
+                      onClick={() => setSection(id)}
+                      className="s-nav-item flex items-center gap-2.5 px-3 py-2 text-[13px] whitespace-nowrap text-right"
+                    >
+                      <IconComp size={15} />
+                      <span>{label}</span>
+                    </button>
+                  ))}
                 </div>
-              )}
-
-              <ProviderCards
-                models={configuredModels}
-                health={modelHealth}
-                onTest={(entry) => testEntry(entry as any)}
-                onRemove={removeModel}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* INTEGRATIONS (الإضافات) */}
-        {section === 'integrations' && (
-          <div className="flex-1 overflow-y-auto p-8">
-            <div className="max-w-3xl mx-auto space-y-6">
-              <div>
-                <h1 className="text-2xl font-semibold">الإضافات</h1>
-                <p className="text-sm mt-0.5" style={{ color: 'var(--s-secondary)' }}>اربط التطبيقات والمنصات التي تريد المساعد الوصول لها بضوابطك</p>
               </div>
+            </aside>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {integrations.map((item) => (
-                  <div key={item.id} className="s-card p-5 flex flex-col justify-between gap-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3">
-                        <div className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0" style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-border)' }}>
-                          <Icon name={integrationIconName(item.id)} size={19} />
+            {/* Settings Content Pane */}
+            <div className="flex-1 overflow-y-auto px-6 md:px-10 py-8 min-w-0">
+              <div className="max-w-[740px] mx-auto space-y-6">
+                {/* 1. MODELS */}
+                {section === 'models' && (
+                  <>
+                    <div className="flex items-start justify-between gap-4 pb-5 border-b" style={{ borderColor: 'var(--s-border)' }}>
+                      <div>
+                        <h1 className="text-xl font-semibold tracking-tight">النماذج والمزودون</h1>
+                        <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
+                          إدارة مزودي الذكاء الاصطناعي وسلاسل التراجع الآلي. المفاتيح تُحفظ مشفرة محلياً.
+                        </p>
+                      </div>
+                      <Button size="sm" variant={showAddModel ? 'secondary' : 'default'} onClick={() => setShowAddModel((v) => !v)}>
+                        {showAddModel ? 'إغلاق النموذج' : 'إضافة نموذج'}
+                      </Button>
+                    </div>
+
+                    {showAddModel && (
+                      <div className="s-settings-group">
+                        <div className="s-settings-header">
+                          <div className="text-sm font-semibold">ربط مزود جديد</div>
+                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>
+                            اختر المزود وأدخل مفتاح API ثم اجلب النماذج المتاحة أو اكتب اسم النموذج مباشرة.
+                          </div>
                         </div>
-                        <div>
-                          <div className="text-sm font-semibold">{item.name}</div>
-                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>{item.subtitle}</div>
-                          {item.account_hint && (
-                            <div className="text-xs mt-1 font-mono" style={{ color: 'var(--s-muted)' }}>{item.account_hint}</div>
+                        <div className="p-5 space-y-4">
+                          <div className="flex flex-wrap gap-1.5">
+                            {PROVIDER_CATALOG.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  setFormProvider(p.id);
+                                  setFormBaseUrl(p.base_url);
+                                  setFormModel(p.models[0]);
+                                }}
+                                className="px-3 py-1.5 text-xs rounded-lg flex items-center gap-2 transition-colors"
+                                style={{
+                                  background: formProvider === p.id ? 'var(--s-active)' : 'var(--s-canvas)',
+                                  border: `1px solid ${formProvider === p.id ? 'var(--s-border-strong)' : 'var(--s-border)'}`,
+                                  color: formProvider === p.id ? 'var(--s-text)' : 'var(--s-secondary)',
+                                }}
+                              >
+                                <ProviderBrandIcon id={p.id} size={14} />
+                                <span>{p.name}</span>
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            <div className="space-y-1.5">
+                              <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>الدور</label>
+                              <select value={formProfile} onChange={(e) => setFormProfile(e.target.value as 'reasoner' | 'fast')} className="w-full px-3 py-2 text-sm s-input">
+                                <option value="reasoner">نموذج المهام الرئيسي (Reasoner)</option>
+                                <option value="fast">النموذج السريع (Fast)</option>
+                              </select>
+                            </div>
+                            <div className="space-y-1.5">
+                              <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>معرّف النموذج</label>
+                              <input value={formModel} onChange={(e) => setFormModel(e.target.value)} placeholder="deepseek-chat" dir="ltr" className="w-full px-3 py-2 text-sm s-input font-mono" />
+                            </div>
+                            <div className="sm:col-span-2 space-y-1.5">
+                              <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>نقطة الاتصال (Base URL)</label>
+                              <input value={formBaseUrl} onChange={(e) => setFormBaseUrl(e.target.value)} placeholder="https://api.deepseek.com/v1" dir="ltr" className="w-full px-3 py-2 text-sm s-input font-mono" />
+                            </div>
+                            <div className="sm:col-span-2 space-y-1.5">
+                              <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>مفتاح API</label>
+                              <input type="password" value={formApiKey} onChange={(e) => setFormApiKey(e.target.value)} placeholder="sk-..." dir="ltr" className="w-full px-3 py-2 text-sm s-input font-mono" />
+                            </div>
+                          </div>
+
+                          {fetchedModels.length > 0 && (
+                            <div className="space-y-1.5">
+                              <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>النماذج المتاحة من المزود</label>
+                              <select value={formModel} onChange={(e) => setFormModel(e.target.value)} dir="ltr" className="w-full px-3 py-2 text-sm s-input font-mono">
+                                {fetchedModels.map((m) => (
+                                  <option key={m} value={m}>{m}</option>
+                                ))}
+                              </select>
+                            </div>
                           )}
+
+                          <div className="flex items-center justify-between pt-2 border-t" style={{ borderColor: 'var(--s-border)' }}>
+                            <Button size="sm" variant="secondary" disabled={fetchingModels} onClick={fetchAvailableModels}>
+                              {fetchingModels ? 'جاري الجلب...' : 'جلب النماذج المتاحة'}
+                            </Button>
+                            <Button size="sm" onClick={addModel}>
+                              حفظ وتفعيل النموذج
+                            </Button>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <div className="flex items-center justify-between pt-2" style={{ borderTop: '1px solid var(--s-border)' }}>
-                      <span className="flex items-center gap-1.5 text-xs" style={{ color: item.connected ? 'var(--s-success)' : 'var(--s-muted)' }}>
-                        <span className="w-2 h-2 rounded-full" style={{ background: item.connected ? 'var(--s-success)' : 'var(--s-muted)' }} />
-                        {item.connected ? 'مربوط' : 'غير مربوط'}
-                      </span>
-                      <button
-                        onClick={() => { setActiveIntegration(item); setIntValues({}); }}
-                        className={item.connected ? 'px-4 py-1.5 text-xs s-btn-ghost' : 'px-4 py-1.5 text-xs s-btn-primary'}
-                      >
-                        {item.connected ? 'إعداد' : 'إضافة'}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
+                    )}
 
-        {/* PERMISSIONS */}
-        {section === 'permissions' && (
-          <div className="flex-1 overflow-y-auto p-8">
-            <div className="max-w-3xl mx-auto space-y-6">
-              <h1 className="text-2xl font-semibold">القيود والصلاحيات</h1>
-
-              {modelsData && (
-                <div className="s-card p-5 space-y-4">
-                  <h2 className="text-sm font-semibold">سياسات الخصوصية والتكلفة</h2>
-                  <label className="flex items-center justify-between gap-3 text-sm cursor-pointer">
-                    <span>السماح بالنماذج السحابية للبيانات الحساسة</span>
-                    <input
-                      type="checkbox"
-                      checked={modelsData.config.policy.allow_cloud_for_sensitive}
-                      onChange={(e) => savePolicy({ allow_cloud_for_sensitive: e.target.checked })}
+                    <ProviderCards
+                      models={configuredModels}
+                      health={modelHealth}
+                      onTest={(entry) => testEntry(entry as any)}
+                      onRemove={removeModel}
                     />
-                  </label>
-                  <label className="flex items-center justify-between gap-3 text-sm cursor-pointer">
-                    <span>منع النماذج المجانية (التي قد تدرّب على بياناتك)</span>
-                    <input
-                      type="checkbox"
-                      checked={modelsData.config.policy.forbid_free_tier}
-                      onChange={(e) => savePolicy({ forbid_free_tier: e.target.checked })}
-                    />
-                  </label>
-                </div>
-              )}
+                  </>
+                )}
 
-              <div className="s-card p-5 space-y-3">
-                <h2 className="text-sm font-semibold">المواقع المسموحة للمتصفح</h2>
-                <textarea rows={4} value={allowlistText} onChange={(e) => setAllowlistText(e.target.value)} placeholder="نطاق واحد في كل سطر (مثال: google.com)" dir="ltr" className="w-full p-3.5 text-sm s-input font-mono" />
-                <button
-                  onClick={async () => {
-                    await apiFetch('/v1/browser/allowlist', { method: 'POST', body: JSON.stringify({ domains: allowlistText.split('\n').filter(Boolean) }) });
-                    notify('تم حفظ القائمة المسموحة');
-                  }}
-                  className="px-5 py-2 text-sm s-btn-primary"
-                >
-                  حفظ القائمة
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+                {/* 2. PRIVATE BROWSER */}
+                {section === 'browser' && (
+                  <>
+                    <div className="flex items-start justify-between gap-4 pb-5 border-b" style={{ borderColor: 'var(--s-border)' }}>
+                      <div>
+                        <div className="flex items-center gap-2.5">
+                          <h1 className="text-xl font-semibold tracking-tight">المتصفح المعزول الدائم</h1>
+                          <Badge variant={browserStatus.running ? 'default' : 'secondary'}>
+                            {browserStatus.running ? 'نشط' : 'متوقف'}
+                          </Badge>
+                        </div>
+                        <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
+                          ملف تصفح مستقل تماماً عن متصفحك الشخصي، يحتفظ بجلسات تسجيل الدخول مع عزل الشبكة الداخلية وسجل تدقيق كامل.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {browserStatus.running && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={async () => {
+                              const r = await apiFetch<{ ok: boolean }>('/v1/browser/save-state', { method: 'POST' });
+                              notify(r.ok ? 'تم حفظ الجلسات بنجاح' : 'تعذر حفظ الجلسة');
+                            }}
+                          >
+                            حفظ الجلسات
+                          </Button>
+                        )}
+                        {browserStatus.running ? (
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            onClick={async () => {
+                              await apiFetch('/v1/browser/stop', { method: 'POST' });
+                              setBrowserFrame(null);
+                              notify('تم إيقاف المتصفح وحفظ الجلسة');
+                              loadAll();
+                            }}
+                          >
+                            إيقاف
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            onClick={async () => {
+                              await apiFetch('/v1/browser/start', { method: 'POST' });
+                              notify('تم تشغيل المتصفح المعزول');
+                              loadAll();
+                              refreshBrowserFrame();
+                            }}
+                          >
+                            تشغيل المتصفح
+                          </Button>
+                        )}
+                      </div>
+                    </div>
 
-        {/* PREFERENCES & MEMORY */}
-        {section === 'preferences' && (
-          <div className="flex-1 overflow-y-auto p-8">
-            <div className="max-w-3xl mx-auto space-y-6">
-              <h1 className="text-2xl font-semibold">التفضيلات والذاكرة</h1>
-              <div className="s-card p-5 flex flex-wrap gap-2">
-                <select value={newMemCat} onChange={(e) => setNewMemCat(e.target.value as any)} className="px-3.5 py-2 text-sm s-input">
-                  <option value="preference">تفضيل</option>
-                  <option value="style">أسلوب رد</option>
-                  <option value="fact">معلومة</option>
-                  <option value="project">مشروع</option>
-                </select>
-                <input value={newMem} onChange={(e) => setNewMem(e.target.value)} placeholder="أضف تفضيلاً أو معلومة..." className="flex-1 px-3.5 py-2 text-sm s-input" />
-                <button onClick={async () => { if (!newMem.trim()) return; await apiFetch('/v1/workspace/memories', { method: 'POST', body: JSON.stringify({ category: newMemCat, content: newMem.trim() }) }); setNewMem(''); notify('تم الحفظ'); loadAll(); }} className="px-5 py-2 text-sm s-btn-primary">حفظ</button>
-              </div>
-              <div className="s-card p-4 space-y-1">
-                {memories.map((m) => (
-                  <div key={m.id} className="s-row px-4 py-3 flex items-center justify-between gap-3">
-                    {editingMemId === m.id ? (
-                      <div className="flex-1 flex items-center gap-2">
-                        <input value={editingMemText} onChange={(e) => setEditingMemText(e.target.value)} className="flex-1 px-3 py-1.5 text-sm s-input" />
-                        <button
+                    <div className="s-settings-group">
+                      <div className="s-settings-header flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold">التحكم المباشر والمعاينة</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            { label: 'WhatsApp', url: 'https://web.whatsapp.com' },
+                            { label: 'Telegram', url: 'https://web.telegram.org/k/' },
+                            { label: 'LinkedIn', url: 'https://www.linkedin.com/jobs/' },
+                            { label: 'Gmail', url: 'https://mail.google.com' },
+                            { label: 'Outlook', url: 'https://outlook.live.com/mail/' },
+                          ].map((qLink) => (
+                            <button
+                              key={qLink.label}
+                              type="button"
+                              onClick={async () => {
+                                setBrowserUrl(qLink.url);
+                                try {
+                                  await apiFetch('/v1/browser/navigate', { method: 'POST', body: JSON.stringify({ url: qLink.url }) });
+                                  notify(`تم فتح ${qLink.label}`);
+                                  refreshBrowserFrame();
+                                  loadAll();
+                                } catch (e: any) {
+                                  notify(e.message || `تعذر فتح ${qLink.label}`);
+                                }
+                              }}
+                              className="px-2.5 py-1 text-[11.5px] rounded-md s-btn-ghost"
+                            >
+                              {qLink.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="p-5 space-y-4">
+                        <div className="flex items-center gap-2">
+                          <input
+                            value={browserUrl}
+                            onChange={(e) => setBrowserUrl(e.target.value)}
+                            placeholder="https://example.com"
+                            dir="ltr"
+                            className="flex-1 px-3 py-2 text-sm s-input font-mono"
+                          />
+                          <Button
+                            size="sm"
+                            onClick={async () => {
+                              if (!browserUrl.trim()) return;
+                              try {
+                                await apiFetch('/v1/browser/navigate', { method: 'POST', body: JSON.stringify({ url: browserUrl.trim() }) });
+                                notify('تم الانتقال للرابط');
+                                refreshBrowserFrame();
+                                loadAll();
+                              } catch (e: any) {
+                                notify(e.message || 'تعذر فتح الرابط');
+                              }
+                            }}
+                          >
+                            انتقال
+                          </Button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant={browserStatus.human_control ? 'default' : 'secondary'}
+                            onClick={async () => {
+                              const next = !browserStatus.human_control;
+                              await apiFetch('/v1/browser/takeover', { method: 'POST', body: JSON.stringify({ enabled: next, record_skill: false }) });
+                              notify(next ? 'تم استلام التحكم اليدوي' : 'تمت إعادة التحكم للمساعد');
+                              loadAll();
+                            }}
+                          >
+                            {browserStatus.human_control ? 'إنهاء التحكم اليدوي' : 'استلام التحكم (تسجيل دخول / QR)'}
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={refreshBrowserFrame}>
+                            تحديث اللقطة
+                          </Button>
+                        </div>
+
+                        {browserFrame ? (
+                          <img src={`data:image/png;base64,${browserFrame}`} alt="معاينة المتصفح" className="w-full rounded-lg border" style={{ borderColor: 'var(--s-border)' }} />
+                        ) : (
+                          <div className="h-44 rounded-lg flex items-center justify-center text-xs" style={{ background: 'var(--s-canvas)', color: 'var(--s-muted)', border: '1px solid var(--s-border)' }}>
+                            {browserStatus.running ? 'اضغط «تحديث اللقطة» لمعاينة الصفحة الحالية' : 'المتصفح متوقف حالياً — اضغط «تشغيل المتصفح» للبدء'}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {browserAudit.length > 0 && (
+                      <div className="s-settings-group">
+                        <div className="s-settings-header">
+                          <div className="text-xs font-semibold">سجل تدقيق خطوات المتصفح</div>
+                        </div>
+                        <div>
+                          {browserAudit.slice(0, 10).map((b) => (
+                            <div key={b.id} className="s-settings-row py-2.5 text-xs">
+                              <span className="truncate font-mono" dir="ltr">{b.action} · {b.url}</span>
+                              <Badge variant="secondary">{b.actor}</Badge>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* 3. MEMORY & PREFERENCES */}
+                {section === 'preferences' && (
+                  <>
+                    <div className="pb-5 border-b" style={{ borderColor: 'var(--s-border)' }}>
+                      <h1 className="text-xl font-semibold tracking-tight">الذاكرة والتفضيلات</h1>
+                      <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
+                        المعلومات والتفضيلات الدائمة التي يعتمدها سند في ردوده وقراراته اليومية. يمكنك مراجعتها أو تعديلها أو حذفها في أي وقت.
+                      </p>
+                    </div>
+
+                    <div className="s-settings-group">
+                      <div className="s-settings-header">
+                        <div className="text-xs font-semibold">إضافة عنصر ذاكرة جديد</div>
+                      </div>
+                      <div className="p-4 flex flex-wrap gap-2.5">
+                        <select value={newMemCat} onChange={(e) => setNewMemCat(e.target.value as any)} className="px-3 py-2 text-sm s-input">
+                          <option value="preference">تفضيل</option>
+                          <option value="style">أسلوب رد</option>
+                          <option value="fact">معلومة</option>
+                          <option value="project">مشروع</option>
+                        </select>
+                        <input
+                          value={newMem}
+                          onChange={(e) => setNewMem(e.target.value)}
+                          onKeyDown={async (e) => {
+                            if (e.key === 'Enter' && newMem.trim()) {
+                              await apiFetch('/v1/workspace/memories', { method: 'POST', body: JSON.stringify({ category: newMemCat, content: newMem.trim() }) });
+                              setNewMem('');
+                              notify('تم الحفظ في الذاكرة');
+                              loadAll();
+                            }
+                          }}
+                          placeholder="مثال: أفضّل الردود المختصرة والرسمية في رسائل العمل..."
+                          className="flex-1 min-w-[200px] px-3 py-2 text-sm s-input"
+                        />
+                        <Button
+                          size="sm"
                           onClick={async () => {
-                            await apiFetch(`/v1/workspace/memories/${m.id}`, { method: 'PUT', body: JSON.stringify({ content: editingMemText }) });
-                            setEditingMemId(null);
-                            notify('تم التحديث');
+                            if (!newMem.trim()) return;
+                            await apiFetch('/v1/workspace/memories', { method: 'POST', body: JSON.stringify({ category: newMemCat, content: newMem.trim() }) });
+                            setNewMem('');
+                            notify('تم الحفظ في الذاكرة');
                             loadAll();
                           }}
-                          className="px-3 py-1 text-xs s-btn-primary"
                         >
                           حفظ
-                        </button>
-                        <button onClick={() => setEditingMemId(null)} className="px-3 py-1 text-xs s-btn-ghost">إلغاء</button>
+                        </Button>
                       </div>
-                    ) : (
-                      <>
+                    </div>
+
+                    <div className="s-settings-group">
+                      <div className="s-settings-header flex items-center justify-between">
+                        <span className="text-xs font-semibold">العناصر المحفوظة</span>
+                        <span className="text-xs font-mono" style={{ color: 'var(--s-muted)' }}>{memories.length}</span>
+                      </div>
+                      {memories.length === 0 ? (
+                        <div className="p-8 text-center text-xs" style={{ color: 'var(--s-muted)' }}>
+                          لا توجد عناصر محفوظة في الذاكرة حتى الآن.
+                        </div>
+                      ) : (
                         <div>
-                          <div className="text-sm">{m.content}</div>
-                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-muted)' }}>{m.category}</div>
+                          {memories.map((m) => (
+                            <div key={m.id} className="s-settings-row">
+                              {editingMemId === m.id ? (
+                                <div className="flex-1 flex items-center gap-2">
+                                  <input value={editingMemText} onChange={(e) => setEditingMemText(e.target.value)} className="flex-1 px-3 py-1.5 text-sm s-input" />
+                                  <Button
+                                    size="sm"
+                                    onClick={async () => {
+                                      await apiFetch(`/v1/workspace/memories/${m.id}`, { method: 'PUT', body: JSON.stringify({ content: editingMemText }) });
+                                      setEditingMemId(null);
+                                      notify('تم التحديث');
+                                      loadAll();
+                                    }}
+                                  >
+                                    حفظ
+                                  </Button>
+                                  <Button size="sm" variant="ghost" onClick={() => setEditingMemId(null)}>إلغاء</Button>
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="text-sm leading-relaxed">{m.content}</div>
+                                    <Badge variant="secondary">{m.category}</Badge>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <Button size="sm" variant="secondary" onClick={() => { setEditingMemId(m.id); setEditingMemText(m.content); }}>تعديل</Button>
+                                    <Button size="sm" variant="destructive" onClick={async () => { await apiFetch(`/v1/workspace/memories/${m.id}`, { method: 'DELETE' }); loadAll(); }}>حذف</Button>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          ))}
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button onClick={() => { setEditingMemId(m.id); setEditingMemText(m.content); }} className="px-3 py-1 text-xs s-btn-ghost">تعديل</button>
-                          <button onClick={async () => { await apiFetch(`/v1/workspace/memories/${m.id}`, { method: 'DELETE' }); loadAll(); }} className="px-3 py-1 text-xs s-btn-danger">حذف</button>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* SECURITY */}
-        {section === 'security' && (
-          <div className="flex-1 overflow-y-auto p-8">
-            <div className="max-w-3xl mx-auto space-y-6">
-              <h1 className="text-2xl font-semibold">الأمان والخصوصية</h1>
-              <div className="s-card p-5 flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-sm font-semibold">الإيقاف الطارئ</div>
-                  <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>يوقف الوكيل فوراً ويلغي المهام والموافقات المعلقة</div>
-                </div>
-                <button
-                  onClick={async () => {
-                    const next = !killActive;
-                    await apiFetch('/v1/security/kill-switch', { method: 'POST', body: JSON.stringify({ active: next }) });
-                    setKillActive(next);
-                    notify(next ? 'تم الإيقاف الفوري' : 'تمت إعادة التشغيل');
-                  }}
-                  className={killActive ? 'px-5 py-2 text-sm s-btn-primary' : 'px-5 py-2 text-sm s-btn-danger'}
-                >
-                  {killActive ? 'إعادة التفعيل' : 'إيقاف فوري'}
-                </button>
-              </div>
-
-              <div className="s-card p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold">الأجهزة المقترنة</h2>
-                  <button onClick={async () => { const r = await apiFetch<{ code: string }>('/v1/web/pairing-code', { method: 'POST' }); setPairingCode(r.code); }} className="px-4 py-1.5 text-xs s-btn-ghost">ربط جهاز جديد</button>
-                </div>
-                {pairingCode && (
-                  <QrBox
-                    serverUrl={(
-                      publicUrl.trim() ||
-                      (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(window.location.origin)
-                        ? window.location.origin
-                        : setupStatus?.lan_url) ||
-                      window.location.origin
-                    ).replace(/\/$/, '')}
-                    code={pairingCode}
-                  />
+                      )}
+                    </div>
+                  </>
                 )}
-                <div className="space-y-1">
-                  {devices.map((d) => (
-                    <div key={d.id} className="s-row px-3.5 py-3 flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-medium">{d.name}</div>
-                        <div className="text-xs" style={{ color: 'var(--s-muted)' }}>{d.revoked_at ? 'ملغى' : 'نشط'}</div>
+
+                {/* 4. PERMISSIONS & CONSTRAINTS */}
+                {section === 'permissions' && (
+                  <>
+                    <div className="pb-5 border-b" style={{ borderColor: 'var(--s-border)' }}>
+                      <h1 className="text-xl font-semibold tracking-tight">القيود والصلاحيات</h1>
+                      <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
+                        ضبط حدود الخصوصية وتوجيه البيانات الحساسة والنطاقات المسموحة للمتصفح المعزول.
+                      </p>
+                    </div>
+
+                    {modelsData && (
+                      <div className="s-settings-group">
+                        <div className="s-settings-header">
+                          <div className="text-xs font-semibold">سياسات البيانات والنماذج</div>
+                        </div>
+                        <div className="s-settings-row">
+                          <div>
+                            <div className="text-sm font-medium">السماح بالنماذج السحابية للبيانات الحساسة</div>
+                            <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>
+                              عند الإيقاف، تُقتصر الطلبات الحساسة على النماذج المحلية فقط.
+                            </div>
+                          </div>
+                          <Switch
+                            checked={modelsData.config.policy.allow_cloud_for_sensitive}
+                            onCheckedChange={(v) => savePolicy({ allow_cloud_for_sensitive: v })}
+                          />
+                        </div>
+                        <div className="s-settings-row">
+                          <div>
+                            <div className="text-sm font-medium">حظر النماذج المجانية</div>
+                            <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>
+                              منع التوجيه إلى طبقات مجانية قد تستخدم محادثاتك في التدريب.
+                            </div>
+                          </div>
+                          <Switch
+                            checked={modelsData.config.policy.forbid_free_tier}
+                            onCheckedChange={(v) => savePolicy({ forbid_free_tier: v })}
+                          />
+                        </div>
                       </div>
-                      {!d.revoked_at && <button onClick={async () => { await apiFetch(`/v1/security/devices/${d.id}/revoke`, { method: 'POST' }); notify('تم إلغاء الجهاز'); loadAll(); }} className="px-3.5 py-1 text-xs s-btn-danger">إلغاء</button>}
+                    )}
+
+                    <div className="s-settings-group">
+                      <div className="s-settings-header">
+                        <div className="text-xs font-semibold">قائمة النطاقات المسموحة للمتصفح</div>
+                        <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>
+                          أدخل نطاقاً واحداً في كل سطر (يظل الوصول للشبكة الداخلية محظوراً دائماً).
+                        </div>
+                      </div>
+                      <div className="p-5 space-y-3">
+                        <textarea
+                          rows={5}
+                          value={allowlistText}
+                          onChange={(e) => setAllowlistText(e.target.value)}
+                          placeholder={'google.com\nlinkedin.com\nwhatsapp.com'}
+                          dir="ltr"
+                          className="w-full p-3 text-sm s-input font-mono"
+                        />
+                        <div className="flex justify-end">
+                          <Button
+                            size="sm"
+                            onClick={async () => {
+                              await apiFetch('/v1/browser/allowlist', { method: 'POST', body: JSON.stringify({ domains: allowlistText.split('\n').filter(Boolean) }) });
+                              notify('تم حفظ قائمة النطاقات المسموحة');
+                            }}
+                          >
+                            حفظ القائمة
+                          </Button>
+                        </div>
+                      </div>
                     </div>
-                  ))}
-                </div>
-              </div>
+                  </>
+                )}
 
-              <div className="s-card p-5 space-y-4">
-                <label className="flex items-center justify-between gap-3 text-sm cursor-pointer">
-                  <div>
-                    <div className="font-semibold">مشاركة نسخة Client عبر المتصفح</div>
-                    <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>إتاحة الوصول لواجهة الويب من أجهزتك عبر الشبكة أو رابط خارجي</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={webClientSharing}
-                    onChange={(e) => setWebClientSharing(e.target.checked)}
-                  />
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    value={publicUrl}
-                    onChange={(e) => setPublicUrl(e.target.value)}
-                    placeholder="رابط الوصول الخارجي (اختياري)"
-                    dir="ltr"
-                    className="flex-1 px-3.5 py-2 text-xs s-input font-mono"
-                  />
-                  <button
-                    onClick={async () => {
-                      await apiFetch('/v1/setup/preferences', {
-                        method: 'POST',
-                        body: JSON.stringify({
-                          language: setupStatus?.language || 'ar',
-                          web_client_sharing: webClientSharing,
-                          public_url: publicUrl.trim(),
-                        }),
-                      });
-                      notify('تم حفظ إعدادات المشاركة');
-                    }}
-                    className="px-4 py-2 text-xs s-btn-primary shrink-0"
-                  >
-                    حفظ
-                  </button>
-                </div>
-              </div>
-
-              <div className="s-card p-5 flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-sm font-semibold">التحديثات</div>
-                  <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>
-                    {updateInfo
-                      ? updateInfo.update_available
-                        ? `يتوفر إصدار جديد: v${updateInfo.latest_version}`
-                        : `النظام محدّث (v${updateInfo.current_version})`
-                      : 'التحقق من توفر تحديثات جديدة'}
-                  </div>
-                </div>
-                <button
-                  onClick={async () => {
-                    const info = await apiFetch<UpdateCheck>('/v1/system/update-check');
-                    setUpdateInfo(info);
-                    notify(info.update_available ? `يتوفر إصدار v${info.latest_version}` : 'النظام على أحدث إصدار');
-                  }}
-                  className="px-4 py-2 text-xs s-btn-ghost"
-                >
-                  فحص التحديثات
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-        {/* PROFILE & ADMIN */}
-        {section === 'profile' && (
-          <div className="flex-1 overflow-y-auto p-8">
-            <div className="max-w-3xl mx-auto space-y-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-semibold">الملف الشخصي والإدارة</h1>
-                  <p className="text-sm mt-0.5" style={{ color: 'var(--s-secondary)' }}>إدارة حساب المدير وكلمة المرور وتحديثات الخادم</p>
-                </div>
-                <button
-                  onClick={async () => {
-                    await apiFetch('/v1/auth/logout', { method: 'POST' });
-                    setAuthState('login');
-                  }}
-                  className="px-4 py-2 text-xs s-btn-danger"
-                >
-                  تسجيل الخروج
-                </button>
-              </div>
-
-              {/* Admin Profile */}
-              <div className="s-card p-5 space-y-4">
-                <h2 className="text-sm font-semibold">بيانات المدير</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="block text-xs" style={{ color: 'var(--s-secondary)' }}>الاسم الظاهر</label>
-                    <input
-                      value={adminDisplayName}
-                      onChange={(e) => setAdminDisplayName(e.target.value)}
-                      placeholder="اسمك الشخصي"
-                      className="w-full px-3.5 py-2.5 text-sm s-input"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block text-xs" style={{ color: 'var(--s-secondary)' }}>اسم المستخدم</label>
-                    <input
-                      value={adminUsername}
-                      onChange={(e) => setAdminUsername(e.target.value)}
-                      dir="ltr"
-                      className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
-                    />
-                  </div>
-                </div>
-                <button
-                  onClick={async () => {
-                    await apiFetch('/v1/admin/profile', {
-                      method: 'PUT',
-                      body: JSON.stringify({ display_name: adminDisplayName, username: adminUsername }),
-                    });
-                    notify('تم تحديث بيانات الملف الشخصي');
-                  }}
-                  className="px-5 py-2 text-sm s-btn-primary"
-                >
-                  حفظ التغييرات
-                </button>
-              </div>
-
-              {/* Change Password */}
-              <div className="s-card p-5 space-y-4">
-                <h2 className="text-sm font-semibold">تغيير كلمة المرور</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <input
-                    type="password"
-                    value={currentPw}
-                    onChange={(e) => setCurrentPw(e.target.value)}
-                    placeholder="كلمة المرور الحالية"
-                    dir="ltr"
-                    className="px-3.5 py-2.5 text-sm s-input font-mono"
-                  />
-                  <input
-                    type="password"
-                    value={newPw}
-                    onChange={(e) => setNewPw(e.target.value)}
-                    placeholder="كلمة المرور الجديدة (8 أحرف فأكثر)"
-                    dir="ltr"
-                    className="px-3.5 py-2.5 text-sm s-input font-mono"
-                  />
-                </div>
-                <button
-                  onClick={async () => {
-                    if (newPw.length < 8) {
-                      notify('كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل');
-                      return;
-                    }
-                    try {
-                      await apiFetch('/v1/admin/password', {
-                        method: 'POST',
-                        body: JSON.stringify({ current_password: currentPw, new_password: newPw }),
-                      });
-                      setCurrentPw('');
-                      setNewPw('');
-                      notify('تم تغيير كلمة المرور بنجاح');
-                    } catch (e: any) {
-                      notify(e.message || 'تعذر تغيير كلمة المرور');
-                    }
-                  }}
-                  className="px-5 py-2 text-sm s-btn-primary"
-                >
-                  تحديث كلمة المرور
-                </button>
-              </div>
-
-              {/* System, Windows Direct Update & Docker Updates */}
-              <div className="s-card p-5 space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-sm font-semibold">إصدار النظام والتحديثات</div>
-                    <div className="text-xs mt-0.5 font-mono" dir="ltr" style={{ color: 'var(--s-secondary)' }}>
-                      v{adminVersion} · DeloNest/Sanad
+                {/* 5. SECURITY & DEVICES */}
+                {section === 'security' && (
+                  <>
+                    <div className="pb-5 border-b" style={{ borderColor: 'var(--s-border)' }}>
+                      <h1 className="text-xl font-semibold tracking-tight">الأمان والأجهزة</h1>
+                      <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
+                        إدارة الإيقاف الطارئ، الأجهزة المقترنة بتطبيق الجوال، وصلاحيات الوصول عبر المتصفح.
+                      </p>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={async () => {
-                        try {
-                          const info = await apiFetch<any>('/v1/system/update-check');
-                          setUpdateInfo(info);
-                          notify(info.update_available ? `يتوفر تحديث جديد v${info.latest_version}` : 'النظام على أحدث إصدار');
-                        } catch (e: any) {
-                          notify(e.message || 'تعذر فحص التحديثات');
-                        }
-                      }}
-                      className="px-4 py-2 text-xs s-btn-ghost"
+
+                    {/* Emergency Kill Switch */}
+                    <div
+                      className="s-settings-group"
+                      style={killActive ? { borderColor: 'color-mix(in oklch, var(--destructive) 45%, transparent)' } : undefined}
                     >
-                      فحص التحديثات
-                    </button>
-                  </div>
-                </div>
-
-                {updateInfo?.update_available && (
-                  <div className="p-4 rounded-xl flex items-center justify-between gap-3" style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-ok)' }}>
-                    <div className="space-y-1">
-                      <div className="text-sm font-semibold" style={{ color: 'var(--s-ok)' }}>
-                        يتوفر إصدار جديد: v{updateInfo.latest_version}
-                      </div>
-                      <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>
-                        {(updateInfo as any).can_direct_update
-                          ? 'يمكنك التحديث مباشرة الآن دون الحاجة لتحميل يدوي.'
-                          : 'يمكنك التحديث عبر سحب أحدث صورة Docker أو من صفحة الإصدارات.'}
+                      <div className="s-settings-row">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold">الإيقاف الطارئ (Kill Switch)</span>
+                            <Badge variant={killActive ? 'destructive' : 'secondary'}>
+                              {killActive ? 'مُوقَف' : 'يعمل بشكل طبيعي'}
+                            </Badge>
+                          </div>
+                          <div className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
+                            يوقف جميع عمليات الوكيل فوراً ويلغي المهام والموافقات المعلّقة.
+                          </div>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant={killActive ? 'default' : 'destructive'}
+                          onClick={async () => {
+                            const next = !killActive;
+                            await apiFetch('/v1/security/kill-switch', { method: 'POST', body: JSON.stringify({ active: next }) });
+                            setKillActive(next);
+                            notify(next ? 'تم تفعيل الإيقاف الفوري' : 'تمت إعادة تشغيل الوكيل');
+                          }}
+                        >
+                          {killActive ? 'إعادة التفعيل' : 'إيقاف فوري'}
+                        </Button>
                       </div>
                     </div>
-                    {(updateInfo as any).can_direct_update ? (
-                      <button
-                        onClick={async () => {
-                          notify('جاري تنزيل التحديث وتجهيز التثبيت التلقائي...');
-                          try {
-                            const res = await apiFetch<{ message?: string }>(
-                              `/v1/system/update-windows?variant=${isDesktopApp ? 'desktop' : 'server'}`,
-                              { method: 'POST' }
-                            );
-                            notify(res.message || 'بدأ التثبيت التلقائي للتحديث');
-                          } catch (e: any) {
-                            notify(e.message || 'فشل التحديث المباشر');
-                          }
-                        }}
-                        className="px-4 py-2 text-xs s-btn-primary shrink-0"
-                      >
-                        تحديث الآن
-                      </button>
-                    ) : (
-                      <a href={updateInfo.release_url} target="_blank" rel="noreferrer" className="px-4 py-2 text-xs s-btn-primary shrink-0">
-                        عرض الإصدار
-                      </a>
-                    )}
-                  </div>
+
+                    {/* Paired Devices */}
+                    <div className="s-settings-group">
+                      <div className="s-settings-header flex items-center justify-between">
+                        <div>
+                          <div className="text-xs font-semibold">الأجهزة المقترنة (Android Client)</div>
+                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>اربط جوالك عبر رمز QR أو ألغِ صلاحية أي جهاز فوراً.</div>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={async () => {
+                            const r = await apiFetch<{ code: string }>('/v1/web/pairing-code', { method: 'POST' });
+                            setPairingCode(r.code);
+                          }}
+                        >
+                          ربط جهاز جديد
+                        </Button>
+                      </div>
+                      {pairingCode && (
+                        <div className="p-5 border-b" style={{ borderColor: 'var(--s-border)' }}>
+                          <QrBox
+                            serverUrl={(
+                              publicUrl.trim() ||
+                              (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(window.location.origin)
+                                ? window.location.origin
+                                : setupStatus?.lan_url) ||
+                              window.location.origin
+                            ).replace(/\/$/, '')}
+                            code={pairingCode}
+                          />
+                        </div>
+                      )}
+                      {devices.length === 0 ? (
+                        <div className="p-6 text-center text-xs" style={{ color: 'var(--s-muted)' }}>
+                          لا توجد أجهزة مقترنة حالياً.
+                        </div>
+                      ) : (
+                        <div>
+                          {devices.map((d) => (
+                            <div key={d.id} className="s-settings-row">
+                              <div>
+                                <div className="text-sm font-medium">{d.name}</div>
+                                <div className="text-xs mt-0.5" style={{ color: 'var(--s-muted)' }}>
+                                  {d.revoked_at ? 'تم إلغاء الوصول' : 'متصل ومصرّح له'}
+                                </div>
+                              </div>
+                              {!d.revoked_at ? (
+                                <Button
+                                  size="sm"
+                                  variant="destructive"
+                                  onClick={async () => {
+                                    await apiFetch(`/v1/security/devices/${d.id}/revoke`, { method: 'POST' });
+                                    notify('تم إلغاء صلاحية الجهاز');
+                                    loadAll();
+                                  }}
+                                >
+                                  إلغاء الوصول
+                                </Button>
+                              ) : (
+                                <Badge variant="secondary">ملغى</Badge>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Web Client Sharing */}
+                    <div className="s-settings-group">
+                      <div className="s-settings-header">
+                        <div className="text-xs font-semibold">الوصول عن بُعد (Web Client)</div>
+                      </div>
+                      <div className="s-settings-row">
+                        <div>
+                          <div className="text-sm font-medium">إتاحة واجهة الويب لأجهزتك</div>
+                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>
+                            السماح بالدخول لنسخة Client عبر الشبكة المحلية أو نفق Cloudflare.
+                          </div>
+                        </div>
+                        <Switch
+                          checked={webClientSharing}
+                          onCheckedChange={setWebClientSharing}
+                        />
+                      </div>
+                      <div className="s-settings-row">
+                        <input
+                          value={publicUrl}
+                          onChange={(e) => setPublicUrl(e.target.value)}
+                          placeholder="https://sanad.yourdomain.com (اختياري)"
+                          dir="ltr"
+                          className="flex-1 px-3 py-2 text-xs s-input font-mono"
+                        />
+                        <Button
+                          size="sm"
+                          onClick={async () => {
+                            await apiFetch('/v1/setup/preferences', {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                language: setupStatus?.language || 'ar',
+                                web_client_sharing: webClientSharing,
+                                public_url: publicUrl.trim(),
+                              }),
+                            });
+                            notify('تم حفظ إعدادات الوصول');
+                          }}
+                        >
+                          حفظ
+                        </Button>
+                      </div>
+                    </div>
+                  </>
                 )}
 
-                {!((updateInfo as any)?.can_direct_update) && (
-                  <div className="p-3 rounded-xl text-xs font-mono" dir="ltr" style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-border)', color: 'var(--s-secondary)' }}>
-                    docker compose pull && docker compose up -d
-                  </div>
+                {/* 6. ACCOUNT & UPDATES */}
+                {section === 'profile' && (
+                  <>
+                    <div className="flex items-start justify-between gap-4 pb-5 border-b" style={{ borderColor: 'var(--s-border)' }}>
+                      <div>
+                        <h1 className="text-xl font-semibold tracking-tight">الحساب والتحديثات</h1>
+                        <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
+                          إدارة حساب المدير، كلمة المرور، وإصدار النظام والتحديثات.
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        onClick={async () => {
+                          await apiFetch('/v1/auth/logout', { method: 'POST' });
+                          setAuthState('login');
+                        }}
+                      >
+                        <LogOut data-icon="inline-start" />
+                        <span>تسجيل الخروج</span>
+                      </Button>
+                    </div>
+
+                    {/* Admin Profile */}
+                    <div className="s-settings-group">
+                      <div className="s-settings-header">
+                        <div className="text-xs font-semibold">بيانات حساب المدير</div>
+                      </div>
+                      <div className="p-5 space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div className="space-y-1.5">
+                            <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>الاسم الظاهر</label>
+                            <input value={adminDisplayName} onChange={(e) => setAdminDisplayName(e.target.value)} placeholder="اسمك الشخصي" className="w-full px-3 py-2 text-sm s-input" />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>اسم المستخدم</label>
+                            <input value={adminUsername} onChange={(e) => setAdminUsername(e.target.value)} dir="ltr" className="w-full px-3 py-2 text-sm s-input font-mono" />
+                          </div>
+                        </div>
+                        <div className="flex justify-end">
+                          <Button
+                            size="sm"
+                            onClick={async () => {
+                              await apiFetch('/v1/admin/profile', {
+                                method: 'PUT',
+                                body: JSON.stringify({ display_name: adminDisplayName, username: adminUsername }),
+                              });
+                              notify('تم تحديث بيانات الحساب');
+                            }}
+                          >
+                            حفظ التغييرات
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Change Password */}
+                    <div className="s-settings-group">
+                      <div className="s-settings-header">
+                        <div className="text-xs font-semibold">تغيير كلمة المرور</div>
+                      </div>
+                      <div className="p-5 space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div className="space-y-1.5">
+                            <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>كلمة المرور الحالية</label>
+                            <input type="password" value={currentPw} onChange={(e) => setCurrentPw(e.target.value)} dir="ltr" className="w-full px-3 py-2 text-sm s-input font-mono" />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>كلمة المرور الجديدة (8 أحرف فأكثر)</label>
+                            <input type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} dir="ltr" className="w-full px-3 py-2 text-sm s-input font-mono" />
+                          </div>
+                        </div>
+                        <div className="flex justify-end">
+                          <Button
+                            size="sm"
+                            onClick={async () => {
+                              if (newPw.length < 8) {
+                                notify('كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل');
+                                return;
+                              }
+                              try {
+                                await apiFetch('/v1/admin/password', {
+                                  method: 'POST',
+                                  body: JSON.stringify({ current_password: currentPw, new_password: newPw }),
+                                });
+                                setCurrentPw('');
+                                setNewPw('');
+                                notify('تم تغيير كلمة المرور بنجاح');
+                              } catch (e: any) {
+                                notify(e.message || 'تعذر تغيير كلمة المرور');
+                              }
+                            }}
+                          >
+                            تحديث كلمة المرور
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* System Version & Direct Updates */}
+                    <div className="s-settings-group">
+                      <div className="s-settings-row">
+                        <div>
+                          <div className="text-sm font-semibold">إصدار النظام والتحديثات</div>
+                          <div className="text-xs mt-0.5 font-mono" dir="ltr" style={{ color: 'var(--s-secondary)' }}>
+                            Sanad v{adminVersion} · DeloNest/Sanad
+                          </div>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={async () => {
+                            try {
+                              const info = await apiFetch<any>('/v1/system/update-check');
+                              setUpdateInfo(info);
+                              notify(info.update_available ? `يتوفر تحديث جديد v${info.latest_version}` : 'النظام على أحدث إصدار');
+                            } catch (e: any) {
+                              notify(e.message || 'تعذر فحص التحديثات');
+                            }
+                          }}
+                        >
+                          <RefreshCw data-icon="inline-start" />
+                          <span>فحص التحديثات</span>
+                        </Button>
+                      </div>
+
+                      {updateInfo?.update_available && (
+                        <div className="s-settings-row" style={{ background: 'var(--s-success-bg)' }}>
+                          <div>
+                            <div className="text-sm font-semibold" style={{ color: 'var(--s-success)' }}>
+                              يتوفر إصدار جديد: v{updateInfo.latest_version}
+                            </div>
+                            <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>
+                              {(updateInfo as any).can_direct_update
+                                ? 'يمكنك التحديث المباشر الآن دون الحاجة لتحميل يدوي.'
+                                : 'يمكنك التحديث عبر سحب أحدث صورة Docker أو من صفحة الإصدارات.'}
+                            </div>
+                          </div>
+                          {(updateInfo as any).can_direct_update ? (
+                            <Button
+                              size="sm"
+                              onClick={async () => {
+                                notify('جاري تنزيل التحديث وتجهيز التثبيت التلقائي...');
+                                try {
+                                  const res = await apiFetch<{ message?: string }>(
+                                    `/v1/system/update-windows?variant=${isDesktopApp ? 'desktop' : 'server'}`,
+                                    { method: 'POST' }
+                                  );
+                                  notify(res.message || 'بدأ التثبيت التلقائي للتحديث');
+                                } catch (e: any) {
+                                  notify(e.message || 'فشل التحديث المباشر');
+                                }
+                              }}
+                            >
+                              تحديث الآن
+                            </Button>
+                          ) : (
+                            <a href={updateInfo.release_url} target="_blank" rel="noreferrer" className="px-3.5 py-1.5 text-xs s-btn-primary shrink-0">
+                              عرض الإصدار
+                            </a>
+                          )}
+                        </div>
+                      )}
+
+                      {!((updateInfo as any)?.can_direct_update) && (
+                        <div className="px-5 py-3 border-t text-xs font-mono" dir="ltr" style={{ borderColor: 'var(--s-border)', color: 'var(--s-muted)', background: 'var(--s-canvas)' }}>
+                          docker compose pull &amp;&amp; docker compose up -d
+                        </div>
+                      )}
+                    </div>
+                  </>
                 )}
               </div>
             </div>
@@ -1728,8 +2436,11 @@ export function App() {
 
       {/* INTEGRATION CONFIGURATION MODAL */}
       {activeIntegration && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.65)' }}>
-          <div className="s-canvas p-6 max-w-md w-full space-y-5">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'color-mix(in oklch, var(--shadow-color) 65%, transparent)' }}
+        >
+          <div className="s-card p-6 max-w-md w-full space-y-5" style={{ boxShadow: 'var(--shadow-lg)' }}>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-xl flex items-center justify-center s-card">

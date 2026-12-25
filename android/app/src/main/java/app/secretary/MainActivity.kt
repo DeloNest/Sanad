@@ -133,9 +133,12 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
+            val themePrefs = remember { getSharedPreferences("sanad_theme_prefs", MODE_PRIVATE) }
+            var isDarkTheme by remember { mutableStateOf(themePrefs.getBoolean("dark_theme", true)) }
+
             // توحيد نسق الواجهة RTL باللغة العربية لكامل التطبيق
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                SanadTheme {
+                SanadTheme(darkTheme = isDarkTheme) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
@@ -322,6 +325,11 @@ class MainActivity : FragmentActivity() {
                                                 serverUrl = wsClient.serverUrl,
                                                 connectionStatus = connStatus,
                                                 isNotificationAccessGranted = isNotificationAccessGranted,
+                                                isDarkTheme = isDarkTheme,
+                                                onToggleDarkTheme = { enabled ->
+                                                    isDarkTheme = enabled
+                                                    themePrefs.edit().putBoolean("dark_theme", enabled).apply()
+                                                },
                                                 onOpenNotificationSettings = {
                                                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                                                 },

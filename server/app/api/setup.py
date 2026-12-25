@@ -189,7 +189,7 @@ async def create_admin_account(
 
     access_token, expires_in = mint_jwt_access_token(
         device_id="web_owner",
-        ttl_minutes=60 * 12,
+        ttl_minutes=60 * 24 * 7,
         extra_claims={"auth": "password", "username": username},
     )
     response.set_cookie(
@@ -243,7 +243,7 @@ async def login_with_password(
 
     access_token, expires_in = mint_jwt_access_token(
         device_id="web_owner",
-        ttl_minutes=60 * 12,
+        ttl_minutes=60 * 24 * 7,
         extra_claims={"auth": "password", "username": stored_user},
     )
     response.set_cookie(

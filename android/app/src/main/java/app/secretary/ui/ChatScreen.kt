@@ -188,9 +188,27 @@ fun ChatScreen(
                     ConversationStore.bump()
                 }
                 is ServerWsEvent.AgentStatus -> {
+                    val toolLabels = mapOf(
+                        "email_list_recent" to "جاري فحص أحدث الإيميلات...",
+                        "email_search" to "جاري البحث في البريد...",
+                        "email_send" to "جاري تجهيز مسودة البريد...",
+                        "browser_open" to "جاري فتح الصفحة في متصفح سند...",
+                        "browser_read" to "جاري قراءة الصفحة...",
+                        "browser_interact" to "جاري التفاعل مع الصفحة...",
+                        "browser_send_message" to "جاري تجهيز الرسالة...",
+                        "web_search" to "جاري البحث في الإنترنت...",
+                        "jobs_search" to "جاري البحث عن الوظائف ومطابقتها...",
+                        "jobs_news" to "جاري جلب أخبار الوظائف...",
+                        "linkedin_apply_assist" to "جاري تجهيز التقديم على LinkedIn...",
+                        "search_inbox" to "جاري البحث في الإشعارات...",
+                        "get_recent_messages" to "جاري جلب أحدث الرسائل...",
+                        "propose_reply" to "جاري تجهيز مسودة الرد...",
+                        "generate_document" to "جاري إنشاء المستند...",
+                        "remember" to "جاري الحفظ في الذاكرة..."
+                    )
                     agentStageText = when (event.stage) {
                         "thinking" -> "جاري التفكير..."
-                        "tool_call" -> if (!event.tool.isNullOrBlank()) "جاري تنفيذ: ${event.tool}..." else "جاري تنفيذ أداة..."
+                        "tool_call" -> toolLabels[event.tool] ?: if (!event.tool.isNullOrBlank()) "جاري التنفيذ..." else "جاري العمل..."
                         "done" -> null
                         else -> null
                     }

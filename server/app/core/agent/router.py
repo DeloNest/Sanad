@@ -166,6 +166,23 @@ _CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
         "لينكد",
         "لينكدان",
         "linkedin",
+        "قوقل",
+        "جوجل",
+        "google",
+        "مايكروسوفت",
+        "microsoft",
+        "ادوبي",
+        "adobe",
+        "نوشن",
+        "notion",
+        "قيتهاب",
+        "github",
+        "حساب",
+        "حسابي",
+        "حسابات",
+        "حساباتي",
+        "درايف",
+        "drive",
         "browser",
         "whatsapp web",
         "telegram web",
@@ -198,54 +215,48 @@ _CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 
+ALL_TOOL_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "inbox",
+        "reply",
+        "briefing",
+        "memory",
+        "reminders",
+        "documents",
+        "calendar",
+        "email",
+        "browser",
+        "jobs",
+    }
+)
+
+
 def route_request(
     user_message: str,
     has_attachments: bool = False,
     trigger_event_id: str | None = None,
 ) -> RoutingDecision:
-    """تحديد فئات الأدوات والنموذج المناسب بسرعة حتمية (< 1ms) بدون استدعاء شبكي إضافي."""
+    """منح الوكيل وعياً وأدوات سند الكاملة ليفهم نية المستخدم بطبيعتها بدون الاعتماد على قائمة كلمات جامدة."""
     if trigger_event_id:
         return RoutingDecision(
-            categories={"inbox", "reply"},
+            categories={"inbox", "reply", "browser"},
             profile="reasoner",
             needs_memory_search=True,
         )
 
     norm = normalize_ar(user_message)
 
-    # تحية بسيطة بدون مرفقات -> النموذج السريع بدون أي أدوات أو استعلام FTS5
-    if not has_attachments and len(norm) <= 40 and _GREETING_RE.match(norm):
+    # فقط التحيات العابرة البحتة (مثل: هلا / السلام عليكم / شكراً) تذهب للنموذج السريع بلا أدوات
+    if not has_attachments and len(norm) <= 30 and _GREETING_RE.match(norm):
         return RoutingDecision(
             categories=set(),
             profile="fast",
             needs_memory_search=False,
         )
 
-    matched: set[str] = set()
-    if has_attachments or "[مستند مرفق:" in user_message:
-        matched.add("documents")
-
-    for cat, keywords in _CATEGORY_KEYWORDS.items():
-        if any(kw in norm for kw in keywords):
-            matched.add(cat)
-
-    # إذا طلب الرد، نضيف inbox و browser تلقائياً ليجلب event_id أو يرد عبر متصفح سند الدائم
-    if "reply" in matched:
-        matched.add("inbox")
-        matched.add("browser")
-
-    # إذا لم يطابق أي أداة خارجية: سؤال معرفي أو محادثة عامة
-    if not matched:
-        # الأسئلة القصيرة المباشرة تذهب للنموذج السريع لتقليل TTFT والتكلفة
-        is_short_general = len(norm) <= 120
-        return RoutingDecision(
-            categories=set(),
-            profile="fast" if is_short_general else "reasoner",
-            needs_memory_search=True,
-        )
-
+    # في كل طلب فعلي: الوكيل هو عقل سند بالكامل ويمتلك كل قدرات سند (البريد، المتصفح، الوارد، الردود، المهام، الملفات، الوظائف، الذاكرة)
     return RoutingDecision(
-        categories=matched,
+        categories=set(ALL_TOOL_CATEGORIES),
         profile="reasoner",
         needs_memory_search=True,
     )

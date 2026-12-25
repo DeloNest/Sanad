@@ -201,3 +201,43 @@ async def delete_conversation(
     )
     await session.commit()
     return {"status": "deleted", "id": conv_id}
+
+
+class BulkDeleteRequest(BaseModel):
+    ids: list[str] = Field(default_factory=list)
+    delete_all: bool = False
+
+
+@router.post("/bulk-delete")
+async def bulk_delete_conversations(
+    req: BulkDeleteRequest,
+    actor: str = Depends(require_web_auth),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """حذف محادثات محددة أو مسح جميع المحادثات دفعة واحدة."""
+    if req.delete_all:
+        res_m = await session.execute(delete(ChatMessage))
+        res_c = await session.execute(delete(Conversation))
+        deleted_count = res_c.rowcount or 0
+    else:
+        clean_ids = [i.strip() for i in req.ids if i and i.strip()]
+        if not clean_ids:
+            return {"status": "ok", "deleted": 0}
+        res_m = await session.execute(
+            delete(ChatMessage).where(ChatMessage.conversation_id.in_(clean_ids))
+        )
+        res_c = await session.execute(delete(Conversation).where(Conversation.id.in_(clean_ids)))
+        deleted_count = res_c.rowcount or 0
+
+    await append_audit_log(
+        session=session,
+        actor=f"user:{actor}",
+        event="conversations_bulk_deleted",
+        details={
+            "conversations": deleted_count,
+            "messages": res_m.rowcount or 0,
+            "all": req.delete_all,
+        },
+    )
+    await session.commit()
+    return {"status": "deleted", "deleted": deleted_count}
