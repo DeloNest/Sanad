@@ -40,7 +40,7 @@ def test_lazy_tool_router_reduces_tools_and_excludes_mocks() -> None:
     assert "browser" in d_inbox.categories
     assert d_inbox.profile == "reasoner"
     inbox_only = tool_registry.get_openai_tools(categories={"inbox"})
-    assert len(inbox_only) == 4
+    assert len(inbox_only) == 6
     assert len(json.dumps(inbox_only, ensure_ascii=False)) < 3500
 
     # 3. طلب إيجاز اليوم -> يشمل فئة briefing

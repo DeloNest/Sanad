@@ -199,6 +199,9 @@ fun ChatScreen(
                 }
                 is ServerWsEvent.AgentStatus -> {
                     val toolLabels = mapOf(
+                        "whatsapp_list_chats" to "جاري جلب محادثات واتساب المباشرة...",
+                        "whatsapp_read_messages" to "جاري قراءة رسائل واتساب...",
+                        "whatsapp_send_message" to "جاري تجهيز رسالة واتساب للاعتماد...",
                         "email_list_recent" to "جاري فحص أحدث الإيميلات...",
                         "email_search" to "جاري البحث في البريد...",
                         "email_send" to "جاري تجهيز مسودة البريد...",

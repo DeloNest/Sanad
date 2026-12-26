@@ -158,10 +158,13 @@ async def _handle_action_decision(device_id: str, payload: dict[str, Any]) -> No
                 },
             )
 
-            # إشعار نصي واضح داخل نفس المحادثة بعد تنفيذ إجراءات الخادم/المتصفح/البريد (لا فشل صامت)
-            if target_action.executor in ("browser", "email_multi", "telegram_business") and (
-                target_action.status in ("EXECUTED", "FAILED")
-            ):
+            # إشعار نصي واضح داخل نفس المحادثة بعد تنفيذ إجراءات الخادم/المتصفح/البريد/واتساب (لا فشل صامت)
+            if target_action.executor in (
+                "whatsapp_bridge",
+                "browser",
+                "email_multi",
+                "telegram_business",
+            ) and (target_action.status in ("EXECUTED", "FAILED")):
                 conv_id: str | None = None
                 if target_action.preview_json:
                     try:

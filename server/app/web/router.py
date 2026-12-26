@@ -425,6 +425,9 @@ async def web_chat(
 
 
 _AR_TOOL_LABELS: dict[str, str] = {
+    "whatsapp_list_chats": "جاري جلب محادثات واتساب المباشرة...",
+    "whatsapp_read_messages": "جاري قراءة رسائل واتساب...",
+    "whatsapp_send_message": "جاري تجهيز رسالة واتساب للاعتماد...",
     "email_list_recent": "جاري فحص أحدث الإيميلات...",
     "email_search": "جاري البحث في البريد...",
     "email_read": "جاري قراءة الرسالة...",

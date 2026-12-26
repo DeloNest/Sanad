@@ -174,15 +174,54 @@ private class HostAdminApi(private val serverUrl: String, private val token: Str
 
     suspend fun getServices(): List<HostServiceRow> = withContext(Dispatchers.IO) {
         val out = mutableListOf<HostServiceRow>()
+        // 1. قنوات المراسلة المباشرة (جسر واتساب بدون متصفح + Telegram Bot API)
+        runCatching {
+            client.newCall(req("/v1/channels/config").get().build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val cfg = JSONObject(resp.body?.string() ?: "{}")
+                val wa = cfg.optJSONObject("whatsapp_direct")
+                if (wa != null) {
+                    val live = wa.optJSONObject("live")
+                    val waConn = (live?.optBoolean("connected", false) == true) ||
+                        (wa.optBoolean("enabled", false) && wa.optString("mode") == "cloud_api" && wa.optBoolean("has_cloud_token", false))
+                    val selfObj = live?.optJSONObject("self")
+                    val phone = selfObj?.optString("phone").orEmpty()
+                    val chatsCnt = live?.optInt("chats_count", 0) ?: 0
+                    val sub = if (waConn && phone.isNotBlank()) {
+                        "جسر مباشر متصل (+$phone · $chatsCnt محادثة)"
+                    } else if (waConn) {
+                        "قناة واتساب الرسمية متصلة"
+                    } else {
+                        "جسر واتساب المباشر (فعّله وامسح QR من لوحة الويب)"
+                    }
+                    out.add(HostServiceRow("whatsapp_direct", "WhatsApp (مباشر)", sub, waConn))
+                }
+                val tg = cfg.optJSONObject("telegram_business")
+                if (tg != null) {
+                    val tgConn = tg.optBoolean("enabled", false) && tg.optBoolean("has_bot_token", false)
+                    out.add(
+                        HostServiceRow(
+                            "telegram_direct",
+                            "Telegram Bot API",
+                            if (tgConn) "متصل عبر البوت الرسمي" else "غير مربوط بعد",
+                            tgConn
+                        )
+                    )
+                }
+            }
+        }
+        // 2. خدمات الويب والوظائف
         runCatching {
             client.newCall(req("/v1/browser/services").get().build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use
                 val arr = JSONArray(resp.body?.string() ?: "[]")
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
+                    val sid = o.optString("id")
+                    if (sid == "whatsapp" || sid == "telegram") continue
                     out.add(
                         HostServiceRow(
-                            id = o.optString("id"),
+                            id = sid,
                             name = o.optString("name"),
                             subtitle = o.optString("subtitle"),
                             connected = o.optBoolean("connected", false)

@@ -92,3 +92,7 @@ android/.kotlin/
 .github/agents/
 .github/skills/
 skills-lock.json
+
+# --- WhatsApp Bridge Runtime ---
+bridge/whatsapp/node_modules/
+bridge/whatsapp/auth_state/

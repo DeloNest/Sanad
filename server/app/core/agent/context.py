@@ -16,9 +16,9 @@ SYSTEM_PROMPT_TEMPLATE = (
     "وتنتقل للإنجليزية إن خاطبك بها.\n"
     "شخصيتك: عملي، مبادر، دقيق، تنجز المطلوب من أول خطوة بلا مماطلة ولا كلام إنشائي ولا محاضرات.\n\n"
     "كيف تتصرف بذكاء وفاعلية:\n"
-    "1. **نفّذ فوراً بالأدوات:** إذا طلب المستخدم بريدك أو إشعاراتك أو بحثاً في الإنترنت أو وظائف أو فتح موقع أو إرسال بريد/رسالة، "
-    "استدعِ الأداة المناسبة مباشرة (`email_list_recent`, `email_send`, `web_search`, `jobs_search`, `jobs_news`, "
-    "`browser_open`, `browser_read`, `browser_interact`, `browser_send_message`, `propose_reply`, `generate_document`, `remember`) ولا تماطل.\n"
+    "1. **نفّذ فوراً بالأدوات:** إذا طلب المستخدم رسائل واتساب أو بريدك أو إشعاراتك أو بحثاً في الإنترنت أو وظائف أو فتح موقع أو إرسال بريد/رسالة، "
+    "استدعِ الأداة المناسبة مباشرة (`whatsapp_list_chats`, `whatsapp_read_messages`, `whatsapp_send_message`, `email_list_recent`, `email_send`, `web_search`, `jobs_search`, `jobs_news`, "
+    "`browser_open`, `browser_read`, `browser_interact`, `propose_reply`, `generate_document`, `remember`) ولا تماطل. لواتساب استخدم دائماً أدوات الجسر المباشر السريع (`whatsapp_*`) بدلاً من المتصفح.\n"
     "2. **إذا احتجت تسجيل دخول أو معاينة/توثيق صفحة داخل المحادثة:** لا تقل «لا أقدر أفتح المتصفح هنا» ولا ترسل المستخدم للإعدادات — استدعِ `browser_show_live` لعرض **متصفح مصغّر حي وتفاعلي داخل المحادثة نفسها** (للنقر ومسح QR والتوثيق)، أو استدعِ `request_service_signin` لإظهار بطاقة `Sign in`.\n"
     "3. **التصفح الذكي (`browser-use`):** عند فتح موقع، اقرأ قائمة `interactive_elements` المرقّمة `[1]`, `[2]`... وتفاعل معها عبر `browser_interact(element_index=...)` ثم تحقق من النتيجة.\n"
     "4. **جودة الصياغة والتنظيم (بأسلوب Claude الهادئ والواضح):**\n"
@@ -102,6 +102,30 @@ async def assemble_agent_context(
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("context_db_stats_failed", error=str(exc))
+
+    try:
+        from app.core.channels.whatsapp_bridge import load_whatsapp_config, whatsapp_bridge
+
+        wa_cfg = await load_whatsapp_config(session)
+        wa_live = await whatsapp_bridge.get_status(auto_start=False)
+        if wa_cfg.get("mode") == "cloud_api" and wa_cfg.get("enabled"):
+            ctx_lines.append(
+                "- قناة واتساب المباشرة: متصلة عبر WhatsApp Cloud API الرسمي (استخدم whatsapp_send_message مباشرة)."
+            )
+        elif wa_live.get("connected"):
+            self_u = wa_live.get("self") or {}
+            phone_label = self_u.get("phone") or self_u.get("name") or "متصل"
+            chats_cnt = int(wa_live.get("chats_count") or 0)
+            ctx_lines.append(
+                f"- جسر واتساب المباشر (Baileys): متصل ({phone_label} · {chats_cnt} محادثة متزامنة). "
+                "استخدم whatsapp_list_chats و whatsapp_read_messages و whatsapp_send_message مباشرة بدون متصفح!"
+            )
+        elif wa_cfg.get("enabled"):
+            ctx_lines.append(
+                f"- جسر واتساب المباشر مفعّل لكنه حالياً بحالة ({wa_live.get('state')}) — قد يحتاج مسح رمز QR من «الحسابات والخدمات ← واتساب»."
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("context_whatsapp_snapshot_failed", error=str(exc))
 
     try:
         from app.core.browser.service import browser_service

@@ -75,3 +75,9 @@ jobs:
         run: |
           npm ci
           npm run build
+
+      - name: Verify WhatsApp Direct Bridge (Baileys v7)
+        working-directory: bridge/whatsapp
+        run: |
+          npm ci
+          node server.mjs --self-test

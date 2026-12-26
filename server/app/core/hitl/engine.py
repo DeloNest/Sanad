@@ -428,17 +428,63 @@ class HITLEngine:
             )
             return
 
+        # تنفيذ إرسال رسالة واتساب عبر الجسر المباشر (Baileys v7) أو Cloud API الرسمي بعد الموافقة البشرية
+        if action.executor == "whatsapp_bridge" or action.kind == "whatsapp_send_message":
+            from app.core.channels.whatsapp_bridge import whatsapp_bridge
+
+            try:
+                wa_res = await whatsapp_bridge.send_message(
+                    session=session,
+                    recipient=str(args_data.get("recipient", "")),
+                    text_body=str(args_data.get("text") or args_data.get("message") or ""),
+                )
+                action.status = "EXECUTED"
+                wa_res["detail"] = (
+                    f"تم إرسال رسالة واتساب بنجاح إلى {wa_res.get('recipient_name') or args_data.get('recipient')}."
+                )
+                action.result_json = json.dumps(wa_res, ensure_ascii=False)
+            except Exception as e:  # noqa: BLE001
+                action.status = "FAILED"
+                action.result_json = json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+            action.executed_at = now_iso
+            await append_audit_log(
+                session=session,
+                actor="server",
+                event="whatsapp_direct_dispatched",
+                ref_id=action.id,
+                details={"status": action.status},
+            )
+            return
+
         # تنفيذ إجراءات متصفح سند الدائم (واتساب ويب / تيليجرام ويب / LinkedIn) بعد الموافقة البشرية
         if action.executor == "browser":
             from app.core.browser.service import browser_service
+            from app.core.channels.whatsapp_bridge import load_whatsapp_config, whatsapp_bridge
 
             try:
                 if action.kind == "browser_send_message":
-                    res = await browser_service.send_web_messenger_reply(
-                        platform=str(args_data.get("platform", "whatsapp_web")),
-                        recipient=str(args_data.get("recipient", "")),
-                        message=str(args_data.get("text") or args_data.get("message") or ""),
+                    plat = str(args_data.get("platform", "whatsapp_web")).lower().strip()
+                    recip = str(args_data.get("recipient", ""))
+                    msg_txt = str(args_data.get("text") or args_data.get("message") or "")
+                    # إذا كان جسر واتساب المباشر مفعّلاً ومتصلاً، نستخدمه تلقائياً لسرعته وموثوقيته
+                    wa_cfg = await load_whatsapp_config(session)
+                    wa_live = (
+                        await whatsapp_bridge.get_status(auto_start=False)
+                        if plat in ("whatsapp", "whatsapp_web")
+                        else {}
                     )
+                    if plat in ("whatsapp", "whatsapp_web") and (
+                        wa_live.get("connected") or wa_cfg.get("mode") == "cloud_api"
+                    ):
+                        res = await whatsapp_bridge.send_message(
+                            session=session, recipient=recip, text_body=msg_txt
+                        )
+                    else:
+                        res = await browser_service.send_web_messenger_reply(
+                            platform=plat,
+                            recipient=recip,
+                            message=msg_txt,
+                        )
                 else:
                     job_url = str(args_data.get("job_url", ""))
                     nav = await browser_service.navigate(job_url, actor="agent") if job_url else {}

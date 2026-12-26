@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { CheckCircle2, ExternalLink, LogIn, Mail, MessageSquare, Unlink, X } from 'lucide-react';
 import { apiFetch } from './api';
 import EmailHub from './EmailHub';
+import MessagingChannelsHub from './MessagingChannelsHub';
 import { InlineMiniBrowserCard } from './MessageContent';
 
 interface ServiceItem {
@@ -87,8 +88,8 @@ function ServiceLogo({ id, size = 26 }: { id: string; size?: number }) {
   }
 }
 
-export default function ServicesHub({ onNotify, onAskSanad, onOpenBrowser }: Props) {
-  const [subTab, setSubTab] = useState<'services' | 'email_direct'>('services');
+export default function ServicesHub({ onNotify, onAskSanad }: Props) {
+  const [subTab, setSubTab] = useState<'messaging' | 'email_direct' | 'services'>('messaging');
   const [services, setServices] = useState<ServiceItem[]>([]);
   const [oauthStatus, setOauthStatus] = useState<Record<string, { name: string; configured: boolean; connected: boolean; email: string; redirect_uri: string }>>({});
   const [showOauthConfig, setShowOauthConfig] = useState(false);
@@ -192,7 +193,8 @@ export default function ServicesHub({ onNotify, onAskSanad, onOpenBrowser }: Pro
     }
   }
 
-  const connectedCount = services.filter((s) => s.connected).length;
+  const webOnlyServices = services.filter((s) => s.id !== 'whatsapp' && s.id !== 'telegram');
+  const connectedCount = webOnlyServices.filter((s) => s.connected).length;
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
@@ -201,17 +203,17 @@ export default function ServicesHub({ onNotify, onAskSanad, onOpenBrowser }: Pro
         <div>
           <h1 className="text-2xl font-bold">الحسابات والخدمات</h1>
           <p className="text-sm mt-0.5" style={{ color: 'var(--s-secondary)' }}>
-            اختر أي شركة وسجّل دخولك من صفحتها الرسمية ليتم ربطها بذكاء سند ({connectedCount} متصل)
+            اربط قنوات المراسلة المباشرة (واتساب وتيليجرام والبريد) بدون متصفح، أو خدمات الويب والوظائف
           </p>
         </div>
         <div className="s-tabs-track">
           <button
             type="button"
-            data-active={subTab === 'services'}
-            onClick={() => setSubTab('services')}
+            data-active={subTab === 'messaging'}
+            onClick={() => setSubTab('messaging')}
             className="s-tab"
           >
-            تسجيل الدخول المباشر
+            المراسلة المباشرة
           </button>
           <button
             type="button"
@@ -219,17 +221,27 @@ export default function ServicesHub({ onNotify, onAskSanad, onOpenBrowser }: Pro
             onClick={() => setSubTab('email_direct')}
             className="s-tab"
           >
-            بريد متعدد (IMAP)
+            البريد المتعدد (IMAP)
+          </button>
+          <button
+            type="button"
+            data-active={subTab === 'services'}
+            onClick={() => setSubTab('services')}
+            className="s-tab"
+          >
+            خدمات الويب ({connectedCount})
           </button>
         </div>
       </div>
 
-      {subTab === 'email_direct' ? (
+      {subTab === 'messaging' ? (
+        <MessagingChannelsHub onNotify={onNotify} onAskSanad={onAskSanad} />
+      ) : subTab === 'email_direct' ? (
         <EmailHub onNotify={onNotify} onAskSanad={onAskSanad} />
       ) : (
         <div className="flex-1 overflow-y-auto px-6 md:px-8 py-4">
           <div className="max-w-4xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {services.map((svc) => (
+            {webOnlyServices.map((svc) => (
               <button
                 key={svc.id}
                 onClick={() => setSelected(svc)}

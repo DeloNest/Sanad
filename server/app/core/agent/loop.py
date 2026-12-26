@@ -259,6 +259,7 @@ class AgentRunner:
                         "gmail_send",
                         "calendar_create",
                         "email_send",
+                        "whatsapp_send_message",
                         "browser_send_message",
                         "linkedin_apply_assist",
                     }

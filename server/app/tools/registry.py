@@ -66,8 +66,15 @@ class MockT3Tool(BaseTool):
 
 # خريطة فئات الأدوات لتحميلها عند الحاجة فقط (لا تُستورد المكتبات الثقيلة مثل docx/openpyxl عند الإقلاع)
 TOOL_CATEGORIES: dict[str, tuple[str, ...]] = {
-    "inbox": ("search_inbox", "get_recent_messages", "get_thread", "get_event"),
-    "reply": ("propose_reply",),
+    "inbox": (
+        "search_inbox",
+        "get_recent_messages",
+        "get_thread",
+        "get_event",
+        "whatsapp_list_chats",
+        "whatsapp_read_messages",
+    ),
+    "reply": ("propose_reply", "whatsapp_send_message"),
     "briefing": ("get_daily_briefing",),
     "memory": ("remember", "search_memory"),
     "reminders": ("schedule_reminder", "schedule_message", "todo_create"),
@@ -262,6 +269,21 @@ def _build_lazy_factories() -> dict[str, Callable[[], BaseTool]]:
 
         return LinkedInApplyAssistTool()
 
+    def _wa_list_chats() -> BaseTool:
+        from app.tools.whatsapp_tools import WhatsAppListChatsTool
+
+        return WhatsAppListChatsTool()
+
+    def _wa_read_msgs() -> BaseTool:
+        from app.tools.whatsapp_tools import WhatsAppReadMessagesTool
+
+        return WhatsAppReadMessagesTool()
+
+    def _wa_send_msg() -> BaseTool:
+        from app.tools.whatsapp_tools import WhatsAppSendMessageTool
+
+        return WhatsAppSendMessageTool()
+
     return {
         "search_inbox": _inbox_search,
         "get_recent_messages": _inbox_recent,
@@ -295,6 +317,9 @@ def _build_lazy_factories() -> dict[str, Callable[[], BaseTool]]:
         "jobs_search": _jobs_search,
         "jobs_news": _jobs_news,
         "linkedin_apply_assist": _linkedin_apply,
+        "whatsapp_list_chats": _wa_list_chats,
+        "whatsapp_read_messages": _wa_read_msgs,
+        "whatsapp_send_message": _wa_send_msg,
     }
 
 

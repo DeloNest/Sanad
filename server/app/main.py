@@ -1,5 +1,6 @@
 """نقطة الدخول الرئيسية لنواة سند الموحدة (FastAPI + طابور المهام الدائم + المجدول المدمج)."""
 
+import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -30,6 +31,7 @@ from app.config import settings
 from app.core.agent.loop import agent_runner
 from app.core.audio.stt import stt_provider
 from app.core.browser.service import browser_service
+from app.core.channels.whatsapp_bridge import whatsapp_bridge
 from app.core.queue.manager import task_queue
 from app.core.safety.logging_filter import configure_logging, logger
 from app.core.ws.dispatcher import dispatcher
@@ -120,6 +122,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if settings.embedded_worker:
         scheduler = _start_embedded_scheduler()
 
+    # تشغيل جسر واتساب المباشر تلقائياً فقط إذا كان مفعّلاً مسبقاً (بدون استهلاك RAM عند التعطيل)
+    asyncio.create_task(whatsapp_bridge.auto_start_if_enabled())
+
     try:
         yield
     finally:
@@ -127,6 +132,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             scheduler.shutdown(wait=False)
         await task_queue.stop()
         dispatcher.stop()
+        await whatsapp_bridge.stop_process()
         await browser_service.stop()
         await agent_runner.llm.aclose()
         await stt_provider.aclose()
@@ -137,7 +143,7 @@ def create_app() -> FastAPI:
     """مصنع تطبيق FastAPI لنواة سند الموحدة."""
     app = FastAPI(
         title="Sanad AI Assistant Core API",
-        version="2.5.0",
+        version="3.2.0",
         description="النواة الموحدة للمساعد الشخصي الذكي ذاتي الاستضافة (سند)",
         lifespan=lifespan,
     )
