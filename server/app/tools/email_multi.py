@@ -210,7 +210,7 @@ class EmailSendTool(BaseTool):
     name: str = "email_send"
     description: str = "اقتراح إرسال رسالة بريد إلكتروني من حساباتك المرتبطة؛ يتطلب موافقة بشرية (HITL) قبل الإرسال."
     risk_tier: int = 2
-    executor: str = "email_multi"
+    executor: str = "server"
     returns_untrusted: bool = False
     args_model: type[BaseModel] = EmailSendArgs
 

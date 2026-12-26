@@ -113,7 +113,7 @@ class WhatsAppSendMessageTool(BaseTool):
         "يمر إلزامياً عبر بطاقة الاعتماد البشري (HITL) ولا يرسل شيئاً بدون موافقتك."
     )
     risk_tier: int = 2
-    executor: str = "whatsapp_bridge"
+    executor: str = "server"
     returns_untrusted: bool = False
     args_model: type[BaseModel] = WhatsAppSendMessageArgs
 

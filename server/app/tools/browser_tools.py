@@ -206,7 +206,7 @@ class BrowserSendMessageTool(BaseTool):
         "يمر إلزامياً عبر موافقة بشرية (HITL) ولا يرسل شيئاً بدون اعتمادك."
     )
     risk_tier: int = 2
-    executor: str = "browser"
+    executor: str = "server"
     returns_untrusted: bool = False
     args_model: type[BaseModel] = BrowserSendMessageArgs
 

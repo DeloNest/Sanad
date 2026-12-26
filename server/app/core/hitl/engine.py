@@ -104,11 +104,12 @@ class HITLEngine:
         action_id = f"act_{uuid.uuid4().hex[:16]}"
         idempotency_key = f"idem_{uuid.uuid4().hex[:16]}"
 
+        db_executor = "device" if tool.executor == "device" else "server"
         action = Action(
             id=action_id,
             version=1,
             kind=tool.name,
-            executor=tool.executor,
+            executor=db_executor,
             risk_tier=effective_tier,
             args_json=canonical_json(sanitized_args),
             args_hash=args_hash,
@@ -457,7 +458,10 @@ class HITLEngine:
             return
 
         # تنفيذ إجراءات متصفح سند الدائم (واتساب ويب / تيليجرام ويب / LinkedIn) بعد الموافقة البشرية
-        if action.executor == "browser":
+        if action.executor == "browser" or action.kind in (
+            "browser_send_message",
+            "linkedin_apply_assist",
+        ):
             from app.core.browser.service import browser_service
             from app.core.channels.whatsapp_bridge import load_whatsapp_config, whatsapp_bridge
 

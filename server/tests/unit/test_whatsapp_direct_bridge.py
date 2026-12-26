@@ -29,11 +29,44 @@ from app.tools.registry import tool_registry
 
 def test_whatsapp_direct_tools_registered_and_routed() -> None:
     for name in ("whatsapp_list_chats", "whatsapp_read_messages", "whatsapp_send_message"):
-        assert tool_registry.get(name) is not None, f"Missing tool: {name}"
+        t = tool_registry.get(name)
+        assert t is not None, f"Missing tool: {name}"
+        assert t.executor in ("device", "server"), f"Invalid DB executor on {name}: {t.executor}"
+
+    # التحقق من أن جميع أدوات الإنتاج تلتزم بقيد قاعدة البيانات executor IN ('device','server')
+    for tool in tool_registry.list_tools(include_mocks=False):
+        assert tool.executor in ("device", "server"), (
+            f"Tool {tool.name} violates actions.executor CHECK constraint: {tool.executor}"
+        )
 
     decision = route_request("اعرض لي آخر رسائل واتساب وأرسل لوليد")
     assert "inbox" in decision.categories
     assert "reply" in decision.categories
+
+
+@pytest.mark.asyncio
+async def test_all_hitl_send_tools_insert_cleanly_into_sqlite() -> None:
+    """اختبار إنشاء بطاقات HITL الفعلية في SQLite لكل أدوات الإرسال (واتساب/بريد/متصفح/LinkedIn)."""
+    ctx = {"device_id": "web_owner", "tainted": True, "conversation_id": "conv_hitl_check"}
+    cases = [
+        ("whatsapp_send_message", {"recipient": "966551234567", "message": "السلام عليكم"}),
+        ("email_send", {"to": "test@example.com", "subject": "تجربة", "body": "مرحباً"}),
+        (
+            "browser_send_message",
+            {"platform": "whatsapp_web", "recipient": "وليد", "message": "أهلاً"},
+        ),
+        (
+            "linkedin_apply_assist",
+            {"job_url": "https://www.linkedin.com/jobs/view/123", "job_title": "Engineer"},
+        ),
+    ]
+    for tool_name, raw_args in cases:
+        tool = tool_registry.get(tool_name)
+        assert tool is not None
+        validated = tool.args_model.model_validate(raw_args)
+        res = await tool.run(validated, ctx=ctx)
+        assert res.get("status") == "PENDING_APPROVAL", f"{tool_name} failed: {res}"
+        assert res.get("action_id")
 
 
 def test_whatsapp_dm_policy_and_saudi_phone_normalization() -> None:

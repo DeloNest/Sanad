@@ -78,7 +78,7 @@ class LinkedInApplyAssistTool(BaseTool):
     name: str = "linkedin_apply_assist"
     description: str = "فتح رابط الوظيفة في متصفح سند الدائم (LinkedIn) وتجهيز التقديم من السيرة الذاتية مع طلب موافقة بشرية (HITL) قبل الإرسال النهائي."
     risk_tier: int = 2
-    executor: str = "browser"
+    executor: str = "server"
     returns_untrusted: bool = False
     args_model: type[BaseModel] = LinkedInApplyAssistArgs
 
