@@ -174,6 +174,39 @@ async def assemble_agent_context(
     except Exception as exc:  # noqa: BLE001
         logger.warning("context_cv_snapshot_failed", error=str(exc))
 
+    try:
+        import json as _json
+
+        from app.db.models import SkillProposal
+
+        sk_res = await session.execute(
+            select(SkillProposal)
+            .where(SkillProposal.status == "APPROVED")
+            .order_by(SkillProposal.created_at.desc())
+            .limit(8)
+        )
+        approved_skills = sk_res.scalars().all()
+        if approved_skills:
+            skill_lines: list[str] = []
+            for sk in approved_skills:
+                try:
+                    steps_raw = _json.loads(sk.steps_json)
+                    steps_brief = " ← ".join(
+                        str(s.get("instruction") or s.get("action") or s)
+                        for s in (steps_raw[:4] if isinstance(steps_raw, list) else [])
+                    )
+                except Exception:  # noqa: BLE001
+                    steps_brief = ""
+                skill_lines.append(
+                    f"  • {sk.name}: {sk.description}"
+                    + (f" ({steps_brief})" if steps_brief else "")
+                )
+            ctx_lines.append(
+                "- مهارات المستخدم المعتمدة (التزم بها عند الحاجة):\n" + "\n".join(skill_lines)
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("context_skills_snapshot_failed", error=str(exc))
+
     ctx_lines.append(
         "- قاعدة ذهبية لتجربة المستخدم: لا تماطل ولا تطلب من المستخدم الذهاب لصفحة أخرى أو تكرار طلبه. "
         "إذا طلب إرسال بريد أو رسالة أو إعادة إرسالها، استدعِ الأداة (email_send / browser_send_message / propose_reply) مباشرة فوراً لتظهر له بطاقة الاعتماد في المحادثة. "

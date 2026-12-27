@@ -72,6 +72,7 @@ class AgentRunner:
         conversation_id: str | None = None,
         on_token: Callable[[str], Awaitable[None]] | None = None,
         on_stage: Callable[[str, str | None], Awaitable[None]] | None = None,
+        on_usage: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> str:
         """تشغيل دورة الوكيل الكاملة مع البث اللحظي والالتزام بالحدود القصوى R-18 و R-17."""
         if await is_kill_switch_active(session):
@@ -354,6 +355,17 @@ class AgentRunner:
                         "latency_ms": total_latency_ms,
                     },
                 )
+                if on_usage:
+                    await on_usage(
+                        {
+                            "model": last_model,
+                            "tokens_in": total_tokens_in,
+                            "tokens_out": total_tokens_out,
+                            "cost_est": round(total_cost_est, 6),
+                            "ttft_ms": first_ttft_ms,
+                            "latency_ms": total_latency_ms,
+                        }
+                    )
                 await self._emit_status(
                     device_id, effective_task_id, stage="done", step=agent_session.steps
                 )

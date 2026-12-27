@@ -47,6 +47,32 @@ def test_whatsapp_direct_tools_registered_and_routed() -> None:
 @pytest.mark.asyncio
 async def test_all_hitl_send_tools_insert_cleanly_into_sqlite() -> None:
     """اختبار إنشاء بطاقات HITL الفعلية في SQLite لكل أدوات الإرسال (واتساب/بريد/متصفح/LinkedIn)."""
+    from app.api.email_accounts import load_email_accounts, save_email_accounts
+
+    # تهيئة حساب بريد مؤقت على قواعد البيانات الفارغة (مثل بيئة CI)
+    async with async_session_factory() as session:
+        existing_accs = await load_email_accounts(session)
+        added_temp = False
+        if not existing_accs:
+            await save_email_accounts(
+                session,
+                [
+                    {
+                        "id": "eml_ci_test",
+                        "label": "CI Test Mail",
+                        "provider": "gmail",
+                        "email": "ci@example.com",
+                        "imap_host": "imap.gmail.com",
+                        "imap_port": 993,
+                        "smtp_host": "smtp.gmail.com",
+                        "smtp_port": 465,
+                        "smtp_ssl": True,
+                    }
+                ],
+            )
+            await session.commit()
+            added_temp = True
+
     ctx = {"device_id": "web_owner", "tainted": True, "conversation_id": "conv_hitl_check"}
     cases = [
         ("whatsapp_send_message", {"recipient": "966551234567", "message": "السلام عليكم"}),
@@ -60,13 +86,19 @@ async def test_all_hitl_send_tools_insert_cleanly_into_sqlite() -> None:
             {"job_url": "https://www.linkedin.com/jobs/view/123", "job_title": "Engineer"},
         ),
     ]
-    for tool_name, raw_args in cases:
-        tool = tool_registry.get(tool_name)
-        assert tool is not None
-        validated = tool.args_model.model_validate(raw_args)
-        res = await tool.run(validated, ctx=ctx)
-        assert res.get("status") == "PENDING_APPROVAL", f"{tool_name} failed: {res}"
-        assert res.get("action_id")
+    try:
+        for tool_name, raw_args in cases:
+            tool = tool_registry.get(tool_name)
+            assert tool is not None
+            validated = tool.args_model.model_validate(raw_args)
+            res = await tool.run(validated, ctx=ctx)
+            assert res.get("status") == "PENDING_APPROVAL", f"{tool_name} failed: {res}"
+            assert res.get("action_id")
+    finally:
+        if added_temp:
+            async with async_session_factory() as session:
+                await save_email_accounts(session, [])
+                await session.commit()
 
 
 def test_whatsapp_dm_policy_and_saudi_phone_normalization() -> None:

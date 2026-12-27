@@ -449,6 +449,8 @@ _AR_TOOL_LABELS: dict[str, str] = {
     "remember": "جاري الحفظ في الذاكرة...",
     "search_memory": "جاري البحث في الذاكرة...",
     "schedule_reminder": "جاري جدولة التذكير...",
+    "schedule_routine": "جاري إنشاء الروتين التلقائي...",
+    "propose_skill": "جاري تجهيز اقتراح المهارة...",
 }
 
 
@@ -503,6 +505,11 @@ async def web_chat_stream(
             label = _AR_TOOL_LABELS.get(tool_name, f"جاري التنفيذ ({tool_name})...")
             await queue.put({"type": "stage", "label": label})
 
+    usage_meta: dict[str, Any] = {}
+
+    async def on_usage(meta: dict[str, Any]) -> None:
+        usage_meta.update(meta)
+
     async def runner() -> None:
         t0 = time.perf_counter()
         try:
@@ -515,6 +522,7 @@ async def web_chat_stream(
                     conversation_id=conv_id,
                     on_token=on_token,
                     on_stage=on_stage,
+                    on_usage=on_usage,
                 )
                 await session.commit()
             await queue.put(
@@ -523,6 +531,10 @@ async def web_chat_stream(
                     "reply": reply,
                     "conversation_id": conv_id,
                     "latency_ms": int((time.perf_counter() - t0) * 1000),
+                    "model": usage_meta.get("model", ""),
+                    "tokens_in": usage_meta.get("tokens_in", 0),
+                    "tokens_out": usage_meta.get("tokens_out", 0),
+                    "cost_est": usage_meta.get("cost_est", 0.0),
                 }
             )
         except Exception as e:  # noqa: BLE001

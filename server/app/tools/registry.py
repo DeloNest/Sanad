@@ -76,8 +76,7 @@ TOOL_CATEGORIES: dict[str, tuple[str, ...]] = {
     ),
     "reply": ("propose_reply", "whatsapp_send_message"),
     "briefing": ("get_daily_briefing",),
-    "memory": ("remember", "search_memory"),
-    "reminders": ("schedule_reminder", "schedule_message", "todo_create"),
+    "reminders": ("schedule_reminder", "schedule_routine", "schedule_message", "todo_create"),
     "documents": ("read_document", "generate_document"),
     "calendar": ("calendar_list", "calendar_create"),
     "email": (
@@ -85,10 +84,8 @@ TOOL_CATEGORIES: dict[str, tuple[str, ...]] = {
         "email_search",
         "email_read",
         "email_send",
-        "gmail_search",
-        "gmail_create_draft",
-        "gmail_send",
     ),
+    "memory": ("remember", "search_memory", "propose_skill"),
     "browser": (
         "browser_open",
         "browser_read",
@@ -284,6 +281,16 @@ def _build_lazy_factories() -> dict[str, Callable[[], BaseTool]]:
 
         return WhatsAppSendMessageTool()
 
+    def _sched_routine() -> BaseTool:
+        from app.tools.routines import ScheduleRoutineTool
+
+        return ScheduleRoutineTool()
+
+    def _propose_skill() -> BaseTool:
+        from app.tools.routines import ProposeSkillTool
+
+        return ProposeSkillTool()
+
     return {
         "search_inbox": _inbox_search,
         "get_recent_messages": _inbox_recent,
@@ -320,6 +327,8 @@ def _build_lazy_factories() -> dict[str, Callable[[], BaseTool]]:
         "whatsapp_list_chats": _wa_list_chats,
         "whatsapp_read_messages": _wa_read_msgs,
         "whatsapp_send_message": _wa_send_msg,
+        "schedule_routine": _sched_routine,
+        "propose_skill": _propose_skill,
     }
 
 

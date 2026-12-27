@@ -58,6 +58,7 @@ data class ActionPreview(
 sealed interface ServerWsEvent {
     data class Welcome(val missedCount: Int) : ServerWsEvent
     data class Pong(val serverTime: String) : ServerWsEvent
+    data class AssistantDelta(val taskId: String?, val delta: String) : ServerWsEvent
     data class AssistantMessage(val text: String, val ttsOk: Boolean, val conversationId: String? = null, val messageId: String? = null) : ServerWsEvent
     data class MessageAck(val conversationId: String?, val clientMsgId: String?, val taskId: String?) : ServerWsEvent
     data class AgentStatus(val stage: String, val tool: String?) : ServerWsEvent
@@ -371,6 +372,17 @@ class SanadWebSocketClient(
                 "pong" -> {
                     val serverTime = payload.optString("server_time")
                     _events.emit(ServerWsEvent.Pong(serverTime))
+                }
+                "assistant_delta" -> {
+                    val delta = payload.optString("delta", "")
+                    if (delta.isNotEmpty()) {
+                        _events.emit(
+                            ServerWsEvent.AssistantDelta(
+                                payload.optString("task_id").ifBlank { null },
+                                delta
+                            )
+                        )
+                    }
                 }
                 "assistant_message" -> {
                     val text = payload.optString("text")

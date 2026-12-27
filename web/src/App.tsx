@@ -8,10 +8,12 @@ import {
   ArrowUp,
   CirclePlus,
   Cpu,
+  Download,
   Globe,
   Lock,
   LogOut,
   Menu,
+  Mic,
   Moon,
   Paperclip,
   Plus,
@@ -29,6 +31,7 @@ import ConversationsPanel from './ConversationsPanel';
 import JobsHub from './JobsHub';
 import { MessageContent } from './MessageContent';
 import { DesktopWindowBar, ProviderBrandIcon, ProviderCards } from './ProviderCards';
+import RoutinesAndSkillsPanel from './RoutinesAndSkillsPanel';
 import ServicesHub from './ServicesHub';
 import { QrBox } from './QrBox';
 import { SetupStatus, SetupWizard } from './SetupWizard';
@@ -67,6 +70,11 @@ interface ChatMsg {
   created_at: string;
   error?: boolean;
   retryText?: string;
+  model?: string;
+  tokensIn?: number;
+  tokensOut?: number;
+  costEst?: number;
+  latencyMs?: number;
 }
 
 interface ApprovalItem {
@@ -323,6 +331,10 @@ export function App() {
   const [chatStage, setChatStage] = useState<string>('');
   const [chatAttachment, setChatAttachment] = useState<{ file_id: string; filename: string; extracted_text?: string } | null>(null);
   const [uploadingChatFile, setUploadingChatFile] = useState(false);
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [transcribingVoice, setTranscribingVoice] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
@@ -355,10 +367,6 @@ export function App() {
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [killActive, setKillActive] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheck | null>(null);
-
-  // Tasks NL schedule form
-  const [jobTitle, setJobTitle] = useState('');
-  const [jobScheduleText, setJobScheduleText] = useState('');
 
   // Browser state
   const [browserStatus, setBrowserStatus] = useState<BrowserStatus>({ running: false, human_control: false, recording: false, recorded_steps_count: 0, allowlist: [] });
@@ -527,6 +535,58 @@ export function App() {
     }
   }
 
+  async function toggleVoiceRecording() {
+    if (recordingVoice) {
+      mediaRecorderRef.current?.stop();
+      setRecordingVoice(false);
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      notify('المتصفح لا يدعم التسجيل الصوتي أو يلزم فتح سند عبر HTTPS/localhost');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      voiceChunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) voiceChunksRef.current.push(ev.data);
+      };
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(voiceChunksRef.current, { type: rec.mimeType || 'audio/webm' });
+        if (blob.size < 200) return;
+        setTranscribingVoice(true);
+        try {
+          const fd = new FormData();
+          fd.append('file', blob, 'voice.webm');
+          const res = await fetch('/v1/audio/transcribe', {
+            method: 'POST',
+            body: fd,
+            credentials: 'same-origin',
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`);
+          const txt = String(data.text || '').trim();
+          if (txt) {
+            setChatInput((prev) => (prev.trim() ? `${prev.trim()} ${txt}` : txt));
+          } else {
+            notify('لم يتم التقاط كلام واضح');
+          }
+        } catch (e: any) {
+          notify(e.message || 'تعذر تحويل الصوت إلى نص');
+        } finally {
+          setTranscribingVoice(false);
+        }
+      };
+      mediaRecorderRef.current = rec;
+      rec.start();
+      setRecordingVoice(true);
+    } catch (e: any) {
+      notify(e.message || 'تعذر الوصول إلى الميكروفون');
+    }
+  }
+
   async function sendChat(overrideText?: string) {
     const text = (overrideText ?? chatInput).trim();
     const att = overrideText ? null : chatAttachment;
@@ -591,7 +651,21 @@ export function App() {
             } else if (ev.type === 'done') {
               if (ev.conversation_id) finalConvId = ev.conversation_id;
               const finalReply = ev.reply || accumulated;
-              setMessages((prev) => prev.map((m) => (m.id === streamMsgId ? { ...m, content: finalReply } : m)));
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === streamMsgId
+                    ? {
+                        ...m,
+                        content: finalReply,
+                        model: ev.model || undefined,
+                        tokensIn: typeof ev.tokens_in === 'number' ? ev.tokens_in : undefined,
+                        tokensOut: typeof ev.tokens_out === 'number' ? ev.tokens_out : undefined,
+                        costEst: typeof ev.cost_est === 'number' ? ev.cost_est : undefined,
+                        latencyMs: typeof ev.latency_ms === 'number' ? ev.latency_ms : undefined,
+                      }
+                    : m
+                )
+              );
             } else if (ev.type === 'error') {
               throw new Error(ev.message || 'تعذر إكمال الطلب');
             }
@@ -1303,6 +1377,24 @@ export function App() {
                           onResumePrompt={(p) => sendChat(p)}
                           onNotify={notify}
                         />
+                        {(m.tokensIn || m.tokensOut || m.latencyMs) && (
+                          <div
+                            className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-mono"
+                            style={{ color: 'var(--s-muted)' }}
+                            dir="ltr"
+                          >
+                            {m.model && <span>{m.model}</span>}
+                            {(m.tokensIn || m.tokensOut) ? (
+                              <span>· {((m.tokensIn || 0) + (m.tokensOut || 0)).toLocaleString()} tok</span>
+                            ) : null}
+                            {typeof m.costEst === 'number' && m.costEst > 0 && (
+                              <span>· ${m.costEst.toFixed(4)}</span>
+                            )}
+                            {typeof m.latencyMs === 'number' && m.latencyMs > 0 && (
+                              <span>· {(m.latencyMs / 1000).toFixed(1)}s</span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )
                   )
@@ -1412,17 +1504,35 @@ export function App() {
                     style={{ color: 'var(--s-text)' }}
                   />
                   <div className="flex items-center justify-between pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => chatFileRef.current?.click()}
-                      disabled={uploadingChatFile || chatBusy}
-                      title="إرفاق مستند أو صورة"
-                      aria-label="إرفاق ملف"
-                      className="w-8 h-8 flex items-center justify-center rounded-lg s-row"
-                      style={{ color: 'var(--s-secondary)' }}
-                    >
-                      <Paperclip size={16} />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => chatFileRef.current?.click()}
+                        disabled={uploadingChatFile || chatBusy}
+                        title="إرفاق مستند أو صورة"
+                        aria-label="إرفاق ملف"
+                        className="w-8 h-8 flex items-center justify-center rounded-lg s-row"
+                        style={{ color: 'var(--s-secondary)' }}
+                      >
+                        <Paperclip size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={toggleVoiceRecording}
+                        disabled={chatBusy || transcribingVoice}
+                        title={recordingVoice ? 'إيقاف التسجيل الصوتي' : 'إملاء صوتي'}
+                        aria-label="إملاء صوتي"
+                        className="w-8 h-8 flex items-center justify-center rounded-lg s-row"
+                        style={{ color: recordingVoice ? 'var(--s-danger)' : 'var(--s-secondary)' }}
+                      >
+                        {recordingVoice ? <Square size={14} fill="currentColor" /> : <Mic size={16} />}
+                      </button>
+                      {transcribingVoice && (
+                        <span className="text-[11px] px-1" style={{ color: 'var(--s-secondary)' }}>
+                          جاري تحويل الصوت...
+                        </span>
+                      )}
+                    </div>
 
                     {chatBusy ? (
                       <Button
@@ -1450,108 +1560,15 @@ export function App() {
           </div>
         )}
 
-        {/* TASKS, NL SCHEDULER & SKILLS */}
+        {/* TASKS, AUTONOMOUS ROUTINES, SKILLS & USAGE TELEMETRY */}
         {section === 'tasks' && (
-          <div className="flex-1 overflow-y-auto p-8">
-            <div className="max-w-3xl mx-auto space-y-6">
-              <h1 className="text-2xl font-semibold">المهام والجدولة</h1>
-
-              {/* Natural Language Schedule */}
-              <div className="s-card p-5 space-y-3">
-                <h2 className="text-sm font-semibold">جدولة مهمة باللغة الطبيعية</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <input value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} placeholder="عنوان المهمة (مثال: إيجاز الصباح)" className="px-3.5 py-2.5 text-sm s-input" />
-                  <input value={jobScheduleText} onChange={(e) => setJobScheduleText(e.target.value)} placeholder="الوقت (مثال: كل يوم الساعة 8 صباحاً)" className="px-3.5 py-2.5 text-sm s-input" />
-                </div>
-                <button
-                  onClick={async () => {
-                    if (!jobTitle.trim() || !jobScheduleText.trim()) return;
-                    await apiFetch('/v1/workspace/jobs/schedule', {
-                      method: 'POST',
-                      body: JSON.stringify({ title: jobTitle.trim(), schedule_text: jobScheduleText.trim() }),
-                    });
-                    setJobTitle('');
-                    setJobScheduleText('');
-                    notify('تمت جدولة المهمة');
-                    loadAll();
-                  }}
-                  className="px-5 py-2 text-sm s-btn-primary"
-                >
-                  جدولة
-                </button>
-              </div>
-
-              {/* Active Queue Tasks */}
-              <div className="s-card p-5 space-y-2">
-                <h2 className="text-sm font-semibold px-2">طابور المهام</h2>
-                {agentTasks.length === 0 ? (
-                  <p className="text-xs px-2" style={{ color: 'var(--s-muted)' }}>لا توجد مهام في الطابور.</p>
-                ) : (
-                  agentTasks.map((t) => (
-                    <div key={t.id} className="s-row px-3.5 py-2.5 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium">{t.kind} <span className="text-xs font-mono" style={{ color: 'var(--s-muted)' }}>({t.status})</span></div>
-                        {t.error && <div className="text-xs mt-0.5" style={{ color: 'var(--s-danger)' }}>{t.error}</div>}
-                      </div>
-                      {(t.status === 'PENDING' || t.status === 'RUNNING') && (
-                        <button
-                          onClick={async () => {
-                            await apiFetch(`/v1/workspace/tasks/${t.id}/cancel`, { method: 'POST' });
-                            notify('تم إلغاء المهمة');
-                            loadAll();
-                          }}
-                          className="px-3 py-1 text-xs s-btn-danger shrink-0"
-                        >
-                          إلغاء
-                        </button>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {/* Scheduled Jobs */}
-              <div className="s-card p-5 space-y-2">
-                <h2 className="text-sm font-semibold px-2">المهام المجدولة</h2>
-                {scheduledJobs.length === 0 ? (
-                  <p className="text-xs px-2" style={{ color: 'var(--s-muted)' }}>لا توجد مهام مجدولة.</p>
-                ) : (
-                  scheduledJobs.map((j) => (
-                    <div key={j.id} className="s-row px-3.5 py-2.5 flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-medium">{j.payload.title || j.kind}</div>
-                        <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>{j.payload.summary_ar || j.run_at}</div>
-                      </div>
-                      <span className="text-xs px-2.5 py-0.5 rounded-full" style={{ background: 'var(--s-canvas)', color: 'var(--s-secondary)' }}>{j.status}</span>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {/* Skill Proposals */}
-              {skills.length > 0 && (
-                <div className="s-card p-5 space-y-2">
-                  <h2 className="text-sm font-semibold px-2">المهارات المقترحة</h2>
-                  {skills.map((s) => (
-                    <div key={s.id} className="s-row px-3.5 py-3 flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-medium">{s.name}</div>
-                        <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>{s.description}</div>
-                      </div>
-                      {s.status === 'PENDING_APPROVAL' ? (
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button onClick={async () => { await apiFetch(`/v1/workspace/skills/${s.id}/decide`, { method: 'POST', body: JSON.stringify({ decision: 'APPROVE' }) }); notify('تم اعتماد المهارة'); loadAll(); }} className="px-3.5 py-1 text-xs s-btn-primary">اعتماد</button>
-                          <button onClick={async () => { await apiFetch(`/v1/workspace/skills/${s.id}/decide`, { method: 'POST', body: JSON.stringify({ decision: 'REJECT' }) }); notify('تم رفض المهارة'); loadAll(); }} className="px-3 py-1 text-xs s-btn-danger">رفض</button>
-                        </div>
-                      ) : (
-                        <span className="text-xs" style={{ color: 'var(--s-muted)' }}>{s.status}</span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+          <RoutinesAndSkillsPanel
+            agentTasks={agentTasks}
+            scheduledJobs={scheduledJobs}
+            skills={skills}
+            onRefresh={loadAll}
+            onNotify={notify}
+          />
         )}
 
         {/* FILES */}
@@ -2140,6 +2157,26 @@ export function App() {
                         >
                           {killActive ? 'إعادة التفعيل' : 'إيقاف فوري'}
                         </Button>
+                      </div>
+                    </div>
+
+                    {/* One-Click Database & Config Backup */}
+                    <div className="s-settings-group">
+                      <div className="s-settings-row">
+                        <div>
+                          <div className="text-sm font-semibold">النسخ الاحتياطي الفوري (Backup ZIP)</div>
+                          <div className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
+                            تنزيل نسخة متسقة وآمنة من قاعدة البيانات والذاكرة والروتين وإعدادات النماذج قبل أي تحديث.
+                          </div>
+                        </div>
+                        <a
+                          href="/v1/system/backup"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border"
+                          style={{ borderColor: 'var(--s-border)', background: 'var(--s-canvas)' }}
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          تنزيل النسخة
+                        </a>
                       </div>
                     </div>
 

@@ -1,10 +1,12 @@
 """نقاط فحص الحياة والجاهزية للنظام (Liveness & Readiness Probes)."""
 
+import os
 import subprocess
 import sys
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -18,7 +20,7 @@ from app.db.base import get_db_session
 router = APIRouter(tags=["health"])
 
 
-APP_VERSION = "3.2.1"
+APP_VERSION = "3.3.0"
 GITHUB_REPO = "DeloNest/Sanad"
 
 
@@ -121,6 +123,63 @@ async def apply_windows_update(
         "installer": target_name,
         "message": "تم تنزيل التحديث وبدأ التثبيت التلقائي الآن.",
     }
+
+
+@router.get("/v1/system/backup")
+async def download_system_backup(
+    _actor: str = Depends(require_web_auth),
+) -> Any:
+    """تصدير نسخة احتياطية متسقة (SQLite online backup + models.yaml) بصيغة ZIP بنقرة واحدة."""
+    import io
+    import sqlite3
+    import zipfile
+
+    from fastapi.responses import Response
+
+    from app.config import settings
+    from app.core.llm.profiles import _persistent_data_models_path
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        # 1. نسخ احتياطي آمن لقاعدة البيانات أثناء عمل WAL باستخدام sqlite3.backup
+        db_url = settings.database_url
+        if ":///" in db_url:
+            db_file = Path(db_url.split(":///", 1)[1])
+            if db_file.is_file():
+                tmp_db = Path(tempfile.gettempdir()) / f"sanad_bkp_{os.getpid()}.db"
+                try:
+                    src = sqlite3.connect(str(db_file))
+                    dst = sqlite3.connect(str(tmp_db))
+                    try:
+                        src.backup(dst)
+                    finally:
+                        dst.close()
+                        src.close()
+                    zf.write(tmp_db, arcname="sanad.db")
+                finally:
+                    tmp_db.unlink(missing_ok=True)
+
+        # 2. إعدادات النماذج (بدون الأسرار الخام؛ للمراجعة أو الاستعادة على نفس الخادم)
+        models_path = _persistent_data_models_path()
+        if models_path and models_path.is_file():
+            zf.write(models_path, arcname="models.yaml")
+
+        # 3. بيانات النسخة الاحتياطية الوصفية
+        meta = {
+            "app": "Sanad",
+            "version": APP_VERSION,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+        import json
+
+        zf.writestr("backup_meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
+
+    stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="sanad-backup-{stamp}.zip"'},
+    )
 
 
 @router.get("/readyz")

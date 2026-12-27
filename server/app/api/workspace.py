@@ -45,6 +45,8 @@ class ScheduleNLRequest(BaseModel):
     title: str = Field(..., min_length=2, max_length=200)
     schedule_text: str = Field(..., min_length=2, max_length=200)
     notes: str | None = None
+    kind: Literal["reminder", "routine"] = "reminder"
+    prompt: str | None = Field(default=None, max_length=2000)
 
 
 class SkillProposeRequest(BaseModel):
@@ -194,18 +196,21 @@ async def schedule_natural_job(
 ) -> dict[str, Any]:
     parsed = parse_natural_schedule(req.schedule_text)
     now_iso = datetime.now(UTC).isoformat()
-    job_id = f"job_{uuid.uuid4().hex[:14]}"
-    payload = {
+    prefix = "rtn" if req.kind == "routine" else "job"
+    job_id = f"{prefix}_{uuid.uuid4().hex[:14]}"
+    payload: dict[str, Any] = {
         "title": req.title,
         "notes": req.notes,
         "device_id": actor,
         "recurrence": parsed.recurrence,
         "summary_ar": parsed.summary_ar,
     }
+    if req.kind == "routine":
+        payload["prompt"] = (req.prompt or req.notes or req.title).strip()
     session.add(
         Job(
             id=job_id,
-            kind="reminder",
+            kind=req.kind,
             run_at=parsed.run_at_iso,
             payload_json=json.dumps(payload, ensure_ascii=False),
             status="scheduled",
@@ -215,11 +220,45 @@ async def schedule_natural_job(
     await session.commit()
     return {
         "id": job_id,
+        "kind": req.kind,
         "title": req.title,
         "run_at": parsed.run_at_iso,
         "recurrence": parsed.recurrence,
         "summary_ar": parsed.summary_ar,
     }
+
+
+@router.post("/jobs/{job_id}/run-now")
+async def run_job_now(
+    job_id: str,
+    _actor: str = Depends(require_web_auth),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """تشغيل روتين مجدول فوراً وإرجاع نتيجته."""
+    from app.workers.jobs_dispatcher import execute_routine_job
+
+    job = await session.scalar(select(Job).where(Job.id == job_id))
+    if not job:
+        raise HTTPException(status_code=404, detail="المهمة أو الروتين غير موجود")
+    if job.kind != "routine":
+        raise HTTPException(status_code=400, detail="التشغيل الفوري متاح لمهام الروتين الذكي فقط")
+    result = await execute_routine_job(session, job)
+    await session.commit()
+    return {"ok": True, **result}
+
+
+@router.delete("/jobs/{job_id}")
+async def delete_job_endpoint(
+    job_id: str,
+    _actor: str = Depends(require_web_auth),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    job = await session.scalar(select(Job).where(Job.id == job_id))
+    if not job:
+        raise HTTPException(status_code=404, detail="المهمة غير موجودة")
+    await session.delete(job)
+    await session.commit()
+    return {"ok": True, "id": job_id}
 
 
 @router.get("/memories")

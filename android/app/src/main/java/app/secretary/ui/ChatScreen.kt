@@ -114,6 +114,7 @@ fun ChatScreen(
     val chatItems = remember { mutableStateListOf<ChatItem>() }
     var isLoadingHistory by remember { mutableStateOf(false) }
     var agentStageText by remember { mutableStateOf<String?>(null) }
+    var streamingText by remember { mutableStateOf("") }
     var skipNextHistoryReloadForId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(activeConvId, wsClient) {
@@ -180,9 +181,10 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(chatItems.size) {
-        if (chatItems.isNotEmpty()) {
-            listState.animateScrollToItem(chatItems.size - 1)
+    LaunchedEffect(chatItems.size, streamingText.length) {
+        if (chatItems.isNotEmpty() || streamingText.isNotEmpty()) {
+            val targetIdx = (chatItems.size + (if (streamingText.isNotEmpty()) 1 else 0) - 1).coerceAtLeast(0)
+            listState.animateScrollToItem(targetIdx)
         }
     }
 
@@ -227,9 +229,17 @@ fun ChatScreen(
                         "done", "cancelled" -> null
                         else -> null
                     }
+                    if (event.stage == "cancelled") {
+                        streamingText = ""
+                    }
+                }
+                is ServerWsEvent.AssistantDelta -> {
+                    agentStageText = null
+                    streamingText += event.delta
                 }
                 is ServerWsEvent.AssistantMessage -> {
                     agentStageText = null
+                    streamingText = ""
                     val currentCid = ConversationStore.activeId.value
                     if (event.conversationId != null && currentCid == null) {
                         skipNextHistoryReloadForId = event.conversationId
@@ -277,6 +287,8 @@ fun ChatScreen(
                     chatItems.add(ChatItem.AssistantMessage(System.currentTimeMillis().toString(), txt, "الآن"))
                 }
                 is ServerWsEvent.Error -> {
+                    agentStageText = null
+                    streamingText = ""
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
                 }
                 else -> Unit
@@ -644,6 +656,35 @@ fun ChatScreen(
                     }
                 }
             }
+
+            // عرض البث الحي لكلمة بكلمة فور وصولها من الخادم
+            if (streamingText.isNotEmpty()) {
+                item(key = "streaming_assistant_live") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(
+                                topStart = 6.dp,
+                                topEnd = 22.dp,
+                                bottomStart = 22.dp,
+                                bottomEnd = 22.dp
+                            ),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.widthIn(max = 320.dp)
+                        ) {
+                            Text(
+                                text = parseSimpleMarkdown(streamingText),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         AnimatedVisibility(visible = agentStageText != null) {
@@ -781,12 +822,13 @@ fun ChatScreen(
 
                 Spacer(Modifier.width(4.dp))
 
-                val isGenerating = agentStageText != null
+                val isGenerating = agentStageText != null || streamingText.isNotEmpty()
                 Surface(
                     onClick = {
                         if (isGenerating) {
                             wsClient.sendCancel()
                             agentStageText = null
+                            streamingText = ""
                         } else {
                             handleSendMessage()
                         }
