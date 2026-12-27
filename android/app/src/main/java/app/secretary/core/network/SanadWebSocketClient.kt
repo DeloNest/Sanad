@@ -136,15 +136,27 @@ class SanadWebSocketClient(
         reconnectJob?.cancel()
         _connectionStatus.value = ConnectionStatus.CONNECTING
 
-        val wsUrl = if (serverUrl.startsWith("https://")) {
-            serverUrl.replace("https://", "wss://")
-        } else if (serverUrl.startsWith("http://")) {
-            serverUrl.replace("http://", "ws://")
+        val cleanBase = serverUrl.trim().trimEnd('/')
+        if (cleanBase.isBlank()) {
+            _connectionStatus.value = ConnectionStatus.DISCONNECTED
+            return
+        }
+
+        val wsUrl = if (cleanBase.startsWith("https://")) {
+            cleanBase.replaceFirst("https://", "wss://")
+        } else if (cleanBase.startsWith("http://")) {
+            cleanBase.replaceFirst("http://", "ws://")
         } else {
-            "ws://$serverUrl"
+            "ws://$cleanBase"
         } + "/v1/ws?token=$token"
 
-        val request = Request.Builder().url(wsUrl).build()
+        val request = try {
+            Request.Builder().url(wsUrl).build()
+        } catch (e: Exception) {
+            Log.e(TAG, "Invalid WebSocket URL: $wsUrl", e)
+            _connectionStatus.value = ConnectionStatus.DISCONNECTED
+            return
+        }
         webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 Log.i(TAG, "WebSocket connected successfully")
@@ -258,10 +270,11 @@ class SanadWebSocketClient(
     private fun sendHello() {
         val payload = JSONObject().apply {
             put("last_seq", lastSeq)
-            put("app_version", "1.0.0")
+            put("app_version", "4.0.0")
             put("capabilities", JSONArray().apply {
                 put("hitl_v1")
                 put("chat_v1")
+                put("stream_v1")
             })
         }
         sendEnvelope("hello", payload)
@@ -341,19 +354,26 @@ class SanadWebSocketClient(
     }
 
     private fun sendEnvelope(type: String, payload: JSONObject): Boolean {
-        val envelope = JSONObject().apply {
-            put("v", 1)
-            put("type", type)
-            put("id", UUID.randomUUID().toString())
-            put("ts", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date()))
-            put("payload", payload)
+        return try {
+            val envelope = JSONObject().apply {
+                put("v", 1)
+                put("type", type)
+                put("id", UUID.randomUUID().toString())
+                put("ts", java.time.Instant.now().toString())
+                put("payload", payload)
+            }
+            webSocket?.send(envelope.toString()) ?: false
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to send WS envelope $type", e)
+            false
         }
-        return webSocket?.send(envelope.toString()) ?: false
     }
 
     private fun handleIncomingMessage(json: JSONObject) {
-        val type = json.optString("type")
-        val seq = if (json.has("seq") && !json.isNull("seq")) json.getLong("seq") else null
+        val type = json.optString("type", "")
+        val seq = if (json.has("seq") && !json.isNull("seq")) {
+            runCatching { json.getLong("seq") }.getOrNull()
+        } else null
         val payload = json.optJSONObject("payload") ?: JSONObject()
 
         if (seq != null) {
@@ -364,157 +384,160 @@ class SanadWebSocketClient(
         }
 
         coroutineScope.launch {
-            when (type) {
-                "welcome" -> {
-                    val missed = payload.optInt("missed_count", 0)
-                    _events.emit(ServerWsEvent.Welcome(missed))
-                }
-                "pong" -> {
-                    val serverTime = payload.optString("server_time")
-                    _events.emit(ServerWsEvent.Pong(serverTime))
-                }
-                "assistant_delta" -> {
-                    val delta = payload.optString("delta", "")
-                    if (delta.isNotEmpty()) {
+            runCatching {
+                when (type) {
+                    "welcome" -> {
+                        val missed = payload.optInt("missed_count", 0)
+                        _events.emit(ServerWsEvent.Welcome(missed))
+                    }
+                    "pong" -> {
+                        val serverTime = payload.optString("server_time")
+                        _events.emit(ServerWsEvent.Pong(serverTime))
+                    }
+                    "assistant_delta" -> {
+                        val delta = payload.optString("delta", "")
+                        if (delta.isNotEmpty()) {
+                            _events.emit(
+                                ServerWsEvent.AssistantDelta(
+                                    payload.optString("task_id").ifBlank { null },
+                                    delta
+                                )
+                            )
+                        }
+                    }
+                    "assistant_message" -> {
+                        val text = payload.optString("text", "")
+                        val ttsOk = payload.optBoolean("tts_ok", true)
                         _events.emit(
-                            ServerWsEvent.AssistantDelta(
-                                payload.optString("task_id").ifBlank { null },
-                                delta
+                            ServerWsEvent.AssistantMessage(
+                                text,
+                                ttsOk,
+                                payload.optString("conversation_id").ifBlank { null },
+                                payload.optString("message_id").ifBlank { null }
                             )
                         )
                     }
-                }
-                "assistant_message" -> {
-                    val text = payload.optString("text")
-                    val ttsOk = payload.optBoolean("tts_ok", true)
-                    _events.emit(
-                        ServerWsEvent.AssistantMessage(
-                            text,
-                            ttsOk,
-                            payload.optString("conversation_id").ifBlank { null },
-                            payload.optString("message_id").ifBlank { null }
-                        )
-                    )
-                }
-                "message_ack" -> {
-                    _events.emit(
-                        ServerWsEvent.MessageAck(
-                            payload.optString("conversation_id").ifBlank { null },
-                            payload.optString("client_msg_id").ifBlank { null },
-                            payload.optString("task_id").ifBlank { null }
-                        )
-                    )
-                }
-                "agent_status" -> {
-                    _events.emit(
-                        ServerWsEvent.AgentStatus(
-                            payload.optString("stage"),
-                            payload.optString("tool").ifBlank { null }
-                        )
-                    )
-                }
-                "action_request" -> {
-                    val actionId = payload.getString("action_id")
-                    val version = payload.getInt("version")
-                    val kind = payload.getString("kind")
-                    val executor = payload.getString("executor")
-                    val riskTier = payload.getInt("risk_tier")
-                    val argsHash = payload.getString("args_hash")
-                    val expiresAt = payload.getString("expires_at")
-                    val requiresBiometric = payload.optBoolean("requires_biometric", false)
-
-                    val previewJson = payload.getJSONObject("preview")
-                    val title = previewJson.optString("title", "طلب اعتماد")
-                    val app = previewJson.optString("app", "app.secretary")
-                    val draftText = previewJson.optString("draft_text", "")
-
-                    val recipientJson = previewJson.optJSONObject("recipient")
-                    val recipient = if (recipientJson != null) {
-                        ActionRecipient(
-                            name = recipientJson.optString("name", "غير محدد"),
-                            phone = if (recipientJson.has("phone") && !recipientJson.isNull("phone")) {
-                                recipientJson.getString("phone")
-                            } else null
-                        )
-                    } else null
-
-                    val warningsJson = previewJson.optJSONArray("warnings") ?: JSONArray()
-                    val warnings = mutableListOf<String>()
-                    for (i in 0 until warningsJson.length()) {
-                        warnings.add(warningsJson.getString(i))
-                    }
-
-                    val threadJson = previewJson.optJSONArray("thread_context") ?: JSONArray()
-                    val threadContext = mutableListOf<ThreadMessage>()
-                    for (i in 0 until threadJson.length()) {
-                        val item = threadJson.getJSONObject(i)
-                        threadContext.add(
-                            ThreadMessage(
-                                who = item.optString("who", ""),
-                                text = item.optString("text", ""),
-                                ts = item.optString("ts", "")
+                    "message_ack" -> {
+                        _events.emit(
+                            ServerWsEvent.MessageAck(
+                                payload.optString("conversation_id").ifBlank { null },
+                                payload.optString("client_msg_id").ifBlank { null },
+                                payload.optString("task_id").ifBlank { null }
                             )
                         )
                     }
-
-                    val preview = ActionPreview(
-                        title = title,
-                        app = app,
-                        recipient = recipient,
-                        threadContext = threadContext,
-                        draftText = draftText,
-                        warnings = warnings
-                    )
-
-                    _events.emit(
-                        ServerWsEvent.ActionRequest(
-                            actionId = actionId,
-                            version = version,
-                            kind = kind,
-                            executor = executor,
-                            riskTier = riskTier,
-                            argsHash = argsHash,
-                            expiresAt = expiresAt,
-                            requiresBiometric = requiresBiometric,
-                            preview = preview
+                    "agent_status" -> {
+                        _events.emit(
+                            ServerWsEvent.AgentStatus(
+                                payload.optString("stage", ""),
+                                payload.optString("tool").ifBlank { null }
+                            )
                         )
-                    )
+                    }
+                    "action_request" -> {
+                        val actionId = payload.optString("action_id", "")
+                        if (actionId.isBlank()) return@runCatching
+                        val version = payload.optInt("version", 1)
+                        val kind = payload.optString("kind", "")
+                        val executor = payload.optString("executor", "server")
+                        val riskTier = payload.optInt("risk_tier", 2)
+                        val argsHash = payload.optString("args_hash", "")
+                        val expiresAt = payload.optString("expires_at", "")
+                        val requiresBiometric = payload.optBoolean("requires_biometric", false)
+
+                        val previewJson = payload.optJSONObject("preview") ?: JSONObject()
+                        val title = previewJson.optString("title", "طلب اعتماد")
+                        val app = previewJson.optString("app", "app.secretary")
+                        val draftText = previewJson.optString("draft_text", "")
+
+                        val recipientJson = previewJson.optJSONObject("recipient")
+                        val recipient = if (recipientJson != null) {
+                            ActionRecipient(
+                                name = recipientJson.optString("name", "غير محدد"),
+                                phone = recipientJson.optString("phone").ifBlank { null }
+                            )
+                        } else null
+
+                        val warningsJson = previewJson.optJSONArray("warnings") ?: JSONArray()
+                        val warnings = mutableListOf<String>()
+                        for (i in 0 until warningsJson.length()) {
+                            warnings.add(warningsJson.optString(i, ""))
+                        }
+
+                        val threadJson = previewJson.optJSONArray("thread_context") ?: JSONArray()
+                        val threadContext = mutableListOf<ThreadMessage>()
+                        for (i in 0 until threadJson.length()) {
+                            val item = threadJson.optJSONObject(i) ?: continue
+                            threadContext.add(
+                                ThreadMessage(
+                                    who = item.optString("who", ""),
+                                    text = item.optString("text", ""),
+                                    ts = item.optString("ts", "")
+                                )
+                            )
+                        }
+
+                        val preview = ActionPreview(
+                            title = title,
+                            app = app,
+                            recipient = recipient,
+                            threadContext = threadContext,
+                            draftText = draftText,
+                            warnings = warnings
+                        )
+
+                        _events.emit(
+                            ServerWsEvent.ActionRequest(
+                                actionId = actionId,
+                                version = version,
+                                kind = kind,
+                                executor = executor,
+                                riskTier = riskTier,
+                                argsHash = argsHash,
+                                expiresAt = expiresAt,
+                                requiresBiometric = requiresBiometric,
+                                preview = preview
+                            )
+                        )
+                    }
+                    "action_update" -> {
+                        val actionId = payload.optString("action_id", "")
+                        if (actionId.isBlank()) return@runCatching
+                        val version = payload.optInt("version", 1)
+                        val status = payload.optString("status", "")
+                        val detail = payload.optString("detail").ifBlank { null }
+                        _events.emit(ServerWsEvent.ActionUpdate(actionId, version, status, detail))
+                    }
+                    "exec_command" -> {
+                        val actionId = payload.optString("action_id", "")
+                        if (actionId.isBlank()) return@runCatching
+                        val version = payload.optInt("version", 1)
+                        val kind = payload.optString("kind", "")
+                        val args = payload.optJSONObject("args") ?: JSONObject()
+                        _events.emit(ServerWsEvent.ExecCommand(actionId, version, kind, args))
+                    }
+                    "error" -> {
+                        val code = payload.optString("code", "UNKNOWN_ERROR")
+                        val message = payload.optString("message", "حدث خطأ غير متوقع")
+                        _events.emit(ServerWsEvent.Error(code, message))
+                    }
+                    "briefing_ready" -> {
+                        val briefingId = payload.optString("id", UUID.randomUUID().toString())
+                        val kind = payload.optString("kind", "morning")
+                        val renderedText = payload.optString("rendered_text", "")
+                        val title = if (kind == "morning") "الإيجاز الصباحي" else "ملخص المساء"
+                        _events.emit(ServerWsEvent.BriefingReady(briefingId, kind, title, renderedText))
+                    }
+                    "reminder_alert" -> {
+                        val jobId = payload.optString("job_id", "")
+                        val title = payload.optString("title", "تذكير")
+                        val notes = payload.optString("notes").ifBlank { null }
+                        val dueTime = payload.optString("due_time", "")
+                        _events.emit(ServerWsEvent.ReminderAlert(jobId, title, notes, dueTime))
+                    }
                 }
-                "action_update" -> {
-                    val actionId = payload.getString("action_id")
-                    val version = payload.getInt("version")
-                    val status = payload.getString("status")
-                    val detail = if (payload.has("detail") && !payload.isNull("detail")) {
-                        payload.getString("detail")
-                    } else null
-                    _events.emit(ServerWsEvent.ActionUpdate(actionId, version, status, detail))
-                }
-                "exec_command" -> {
-                    val actionId = payload.getString("action_id")
-                    val version = payload.getInt("version")
-                    val kind = payload.optString("kind", "")
-                    val args = payload.optJSONObject("args") ?: JSONObject()
-                    _events.emit(ServerWsEvent.ExecCommand(actionId, version, kind, args))
-                }
-                "error" -> {
-                    val code = payload.optString("code", "UNKNOWN_ERROR")
-                    val message = payload.optString("message", "حدث خطأ غير متوقع")
-                    _events.emit(ServerWsEvent.Error(code, message))
-                }
-                "briefing_ready" -> {
-                    val briefingId = payload.optString("id", "")
-                    val kind = payload.optString("kind", "morning")
-                    val renderedText = payload.optString("rendered_text", "")
-                    val title = if (kind == "morning") "🌅 الإيجاز الصباحي" else "🌙 ملخص المساء"
-                    _events.emit(ServerWsEvent.BriefingReady(briefingId, kind, title, renderedText))
-                }
-                "reminder_alert" -> {
-                    val jobId = payload.optString("job_id", "")
-                    val title = payload.optString("title", "تذكير")
-                    val notes = if (payload.has("notes") && !payload.isNull("notes")) payload.getString("notes") else null
-                    val dueTime = payload.optString("due_time", "")
-                    _events.emit(ServerWsEvent.ReminderAlert(jobId, title, notes, dueTime))
-                }
+            }.onFailure { err ->
+                Log.e(TAG, "Error handling WS event '$type'", err)
             }
         }
     }

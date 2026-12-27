@@ -24,12 +24,28 @@ export interface ModelHealthState {
 export function detectProviderMeta(baseUrl: string, model: string): { id: string; name: string; color: string } {
   const u = (baseUrl || '').toLowerCase();
   const m = (model || '').toLowerCase();
+  if (u.startsWith('cli://claude')) return { id: 'cli_claude', name: 'Claude Code CLI', color: '#D97757' };
+  if (u.startsWith('cli://opencode')) return { id: 'cli_opencode', name: 'OpenCode CLI', color: '#9CA3AF' };
+  if (u.startsWith('cli://gemini')) return { id: 'cli_gemini', name: 'Gemini CLI', color: '#4285F4' };
+  if (u.startsWith('cli://codex')) return { id: 'cli_codex', name: 'Codex CLI', color: '#10A37F' };
+  if (u.includes('20128') || u.includes('omniroute')) return { id: 'omniroute', name: 'OmniRoute', color: '#D4A359' };
+  if (u.includes('1234') || u.includes('lmstudio')) return { id: 'lmstudio', name: 'LM Studio (محلي)', color: '#9CA3AF' };
+  if (u.includes(':4000') || u.includes('litellm')) return { id: 'litellm', name: 'LiteLLM Proxy', color: '#9CA3AF' };
   if (u.includes('deepseek') || m.includes('deepseek')) return { id: 'deepseek', name: 'DeepSeek', color: '#4D6BFE' };
   if (u.includes('anthropic') || m.includes('claude')) return { id: 'anthropic', name: 'Anthropic Claude', color: '#D97757' };
   if (u.includes('generativelanguage') || u.includes('gemini') || m.includes('gemini')) return { id: 'gemini', name: 'Google Gemini', color: '#4285F4' };
-  if (u.includes('openai.com') || m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3')) return { id: 'openai', name: 'OpenAI', color: '#10A37F' };
-  if (u.includes('openrouter')) return { id: 'openrouter', name: 'OpenRouter', color: '#A855F7' };
+  if (u.includes('openai.com') || m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4')) return { id: 'openai', name: 'OpenAI', color: '#10A37F' };
+  if (u.includes('openrouter')) return { id: 'openrouter', name: 'OpenRouter', color: '#8E8A83' };
   if (u.includes('groq')) return { id: 'groq', name: 'Groq', color: '#F55036' };
+  if (u.includes('x.ai') || m.includes('grok')) return { id: 'xai', name: 'xAI Grok', color: '#9CA3AF' };
+  if (u.includes('mistral') || m.includes('mistral')) return { id: 'mistral', name: 'Mistral AI', color: '#F59E0B' };
+  if (u.includes('together.xyz')) return { id: 'together', name: 'Together AI', color: '#9CA3AF' };
+  if (u.includes('fireworks.ai')) return { id: 'fireworks', name: 'Fireworks AI', color: '#F26A4B' };
+  if (u.includes('perplexity.ai')) return { id: 'perplexity', name: 'Perplexity', color: '#5CB88A' };
+  if (u.includes('cerebras.ai')) return { id: 'cerebras', name: 'Cerebras', color: '#D4A359' };
+  if (u.includes('dashscope') || m.startsWith('qwen-')) return { id: 'qwen', name: 'Qwen (DashScope)', color: '#9CA3AF' };
+  if (u.includes('moonshot') || m.includes('kimi')) return { id: 'moonshot', name: 'Moonshot (Kimi)', color: '#9CA3AF' };
+  if (u.includes('bigmodel.cn') || m.startsWith('glm-')) return { id: 'zhipu', name: 'Zhipu AI (GLM)', color: '#9CA3AF' };
   if (u.includes('11434') || u.includes('ollama') || m.includes('qwen') || m.includes('llama')) return { id: 'ollama', name: 'Ollama (محلي)', color: '#E5E7EB' };
   return { id: 'custom', name: 'مزود مخصص', color: '#9CA3AF' };
 }
@@ -77,7 +93,31 @@ export function ProviderBrandIcon({ id, size = 20 }: { id: string; size?: number
           <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
         </svg>
       );
+    case 'omniroute':
+    case 'litellm':
+    case 'vllm':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="5" cy="12" r="2.2" />
+          <circle cx="19" cy="6" r="2.2" />
+          <circle cx="19" cy="12" r="2.2" />
+          <circle cx="19" cy="18" r="2.2" />
+          <path d="M7.2 12h9.6M7.2 11l9.6-4.5M7.2 13l9.6 4.5" />
+        </svg>
+      );
+    case 'cli_claude':
+    case 'cli_opencode':
+    case 'cli_gemini':
+    case 'cli_codex':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="4" width="18" height="16" rx="2.5" />
+          <path d="M7 10l3 2.5L7 15" />
+          <path d="M12.5 15h4.5" />
+        </svg>
+      );
     case 'ollama':
+    case 'lmstudio':
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <rect x="4" y="4" width="16" height="16" rx="4" />

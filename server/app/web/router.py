@@ -348,21 +348,46 @@ async def update_web_models(
         ) from e
 
 
+@router.get("/v1/web/providers/catalog")
+async def get_providers_catalog(
+    _actor: str = Depends(require_web_auth),
+) -> dict[str, Any]:
+    """دليل المزودين الشامل (24+ مزود: سحابي + OmniRoute/Ollama + وكلاء CLI المحليين)."""
+    from app.core.llm.cli_providers import PROVIDER_CATALOG
+
+    return {"providers": PROVIDER_CATALOG, "count": len(PROVIDER_CATALOG)}
+
+
+@router.get("/v1/web/providers/discover")
+async def discover_web_providers(
+    _actor: str = Depends(require_web_auth),
+) -> dict[str, Any]:
+    """فحص واكتشاف البوابات المحلية (OmniRoute, Ollama, LM Studio...) وأدوات CLI المثبّتة."""
+    from app.core.llm.cli_providers import discover_local_providers
+
+    return await discover_local_providers()
+
+
 @router.post("/v1/web/models/test")
 async def test_web_model(
     req: TestModelRequest,
     _actor: str = Depends(require_web_auth),
 ) -> dict[str, Any]:
-    """فحص استجابة وسرعة نموذج الذكاء الاصطناعي المحدد مع حماية SSRF واسترجاع المفتاح المحفوظ."""
+    """فحص استجابة وسرعة نموذج الذكاء الاصطناعي المحدد مع حماية SSRF ودعم CLI وOmniRoute."""
+    from app.core.llm.cli_providers import resolve_cli_provider
+
     base_url = req.base_url.strip().rstrip("/")
     if base_url == "https://api.deepseek.com":
         base_url = "https://api.deepseek.com/v1"
 
-    ok_url, reason = validate_outbound_url(base_url, allow_local_llm=True)
-    if not ok_url:
-        raise HTTPException(status_code=400, detail=reason)
+    cli_prov = resolve_cli_provider("", base_url)
+    if cli_prov is None:
+        ok_url, reason = validate_outbound_url(base_url, allow_local_llm=True)
+        if not ok_url:
+            raise HTTPException(status_code=400, detail=reason)
 
     effective_key = (req.api_key or "").strip()
+    detected_provider = cli_prov
     if not effective_key or effective_key.startswith("***") or effective_key.startswith("•••"):
         cfg = load_models_config()
         exact_match = ""
@@ -370,10 +395,13 @@ async def test_web_model(
         for prof in cfg.profiles.values():
             for entry in prof.chain:
                 e_url = entry.base_url.strip().rstrip("/")
-                if e_url == base_url and entry.api_key:
-                    url_match = entry.api_key
-                    if entry.model == req.model:
-                        exact_match = entry.api_key
+                if e_url == base_url:
+                    if detected_provider is None and entry.provider:
+                        detected_provider = entry.provider
+                    if entry.api_key:
+                        url_match = entry.api_key
+                        if entry.model == req.model:
+                            exact_match = entry.api_key
         effective_key = exact_match or url_match
 
     result = await test_model_connection(
@@ -381,6 +409,7 @@ async def test_web_model(
         model=req.model,
         api_key=effective_key,
         timeout_s=req.timeout_s,
+        provider=detected_provider,
     )
     return result
 

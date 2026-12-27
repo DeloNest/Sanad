@@ -89,10 +89,10 @@ fun ConversationsDrawerSection(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("ابحث في المحادثات") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            placeholder = { Text("ابحث في المحادثات", style = MaterialTheme.typography.bodySmall) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth()
         )
 
@@ -130,8 +130,9 @@ fun ConversationsDrawerSection(
                     val selected = c.id == activeId
                     Box {
                         Surface(
-                            color = if (selected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
+                            shape = RoundedCornerShape(8.dp),
+                            border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .combinedClickable(onClick = { onOpen(c.id) }, onLongClick = { menuFor = c.id })

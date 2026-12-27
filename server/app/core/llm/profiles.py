@@ -14,7 +14,7 @@ class ChainEntry(BaseModel):
 
     provider: str = Field(
         default="openai_compat",
-        description="نوع المزود: openai_compat | anthropic | gemini | ollama",
+        description="نوع المزود: openai_compat | anthropic | gemini | ollama | cli_claude | cli_opencode | cli_gemini | cli_codex",
     )
     base_url: str = Field(..., description="عنوان نقطة النهاية")
     model: str = Field(..., description="معرف النموذج لدى المزود")

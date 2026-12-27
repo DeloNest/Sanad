@@ -1,7 +1,8 @@
 package app.secretary.ui
 
-import android.content.Intent
-import android.net.Uri
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -11,9 +12,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
@@ -25,9 +26,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.secretary.SanadApplication
 import app.secretary.core.network.ConnectionStatus
 import app.secretary.core.update.AppUpdateInfo
 import app.secretary.core.update.AppUpdater
+import app.secretary.ui.theme.SanadMonoFontFamily
 import app.secretary.ui.theme.StatusCritical
 import app.secretary.ui.theme.StatusSuccess
 import app.secretary.ui.theme.StatusWarning
@@ -39,6 +42,7 @@ fun SettingsScreen(
     connectionStatus: ConnectionStatus,
     isNotificationAccessGranted: Boolean,
     isDarkTheme: Boolean = true,
+    onBack: () -> Unit = {},
     onToggleDarkTheme: (Boolean) -> Unit = {},
     onOpenNotificationSettings: () -> Unit,
     onSyncAll: () -> Unit,
@@ -52,308 +56,338 @@ fun SettingsScreen(
     var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf<Int?>(null) }
+    var lastCrash by remember { mutableStateOf(SanadApplication.readLastCrash(context)) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text(
-            text = "الإعدادات",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-
-        // بطاقة المظهر (الوضع الداكن / الفاتح — Zen Inspired)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("الوضع الداكن", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        if (isDarkTheme) "مفعّل — التبديل إلى الوضع الفاتح الهادئ" else "الوضع الفاتح مفعّل — التبديل إلى الوضع الداكن",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = isDarkTheme,
-                    onCheckedChange = onToggleDarkTheme
-                )
+            IconButton(onClick = onBack) {
+                Icon(Icons.Default.ArrowForward, contentDescription = "رجوع")
             }
+            Text(
+                text = "الإعدادات",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground
+            )
         }
+        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
-        // بطاقة استثناء تحسين البطارية لضمان الإشعارات الحية 24/7
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            // المظهر
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("العمل الحي في الخلفية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "استثناء سند من تحسين البطارية لقراءة الإشعارات فور وصولها بدون تأخير",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                OutlinedButton(
-                    onClick = {
-                        try {
-                            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                        } catch (_: Throwable) {
-                            Toast.makeText(context, "افتح إعدادات البطارية للتطبيق واختر (غير مقيد)", Toast.LENGTH_LONG).show()
-                        }
-                    },
-                    shape = MaterialTheme.shapes.medium
-                ) {
-                    Text("إعداد")
-                }
-            }
-        }
-
-        // بطاقة قفل التطبيق بالبصمة
-        val bioPrefs = remember { context.getSharedPreferences("sanad_security_prefs", android.content.Context.MODE_PRIVATE) }
-        var bioEnabled by remember { mutableStateOf(bioPrefs.getBoolean("biometric_lock", false)) }
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("قفل التطبيق بالبصمة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "تأمين الدخول السريع بالبصمة أو الوجه عند فتح سند",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = bioEnabled,
-                    onCheckedChange = { checked ->
-                        bioEnabled = checked
-                        bioPrefs.edit().putBoolean("biometric_lock", checked).apply()
-                        Toast.makeText(context, if (checked) "تم تفعيل القفل بالبصمة" else "تم إيقاف القفل بالبصمة", Toast.LENGTH_SHORT).show()
-                    }
-                )
-            }
-        }
-
-        // بطاقة حالة الاتصال بالخادم
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "الخادم المرتبط (Host)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    val (dotColor, statusText) = when (connectionStatus) {
-                        ConnectionStatus.CONNECTED -> StatusSuccess to "متصل"
-                        ConnectionStatus.CONNECTING -> StatusWarning to "جاري الاتصال..."
-                        ConnectionStatus.DISCONNECTED -> StatusCritical to "غير متصل"
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
-                        Text(text = statusText, style = MaterialTheme.typography.labelMedium, color = dotColor)
-                    }
-                }
-                Text(
-                    text = serverUrl,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Button(
-                    onClick = {
-                        onSyncAll()
-                        Toast.makeText(context, "جاري مزامنة الرسائل وجهات الاتصال...", Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.medium,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                ) {
-                    Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("مزامنة فورية مع الخادم")
-                }
-            }
-        }
-
-        // بطاقة صلاحية الإشعارات والرد المباشر
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(
-                    imageVector = if (isNotificationAccessGranted) Icons.Default.CheckCircle else Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = if (isNotificationAccessGranted) StatusSuccess else StatusWarning
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "الوصول للإشعارات والرد المباشر",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (isNotificationAccessGranted) "مفعّل — يمكن الرد عبر RemoteInput" else "غير مفعّل — يلزم التفعيل لقراءة الإشعارات والرد",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (!isNotificationAccessGranted) {
-                    Button(
-                        onClick = onOpenNotificationSettings,
-                        shape = MaterialTheme.shapes.medium
-                    ) {
-                        Text("تفعيل")
-                    }
-                }
-            }
-        }
-
-        // التحديث التلقائي المدمج داخل التطبيق (بدون الحاجة لـ Obtainium)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("التحديث التلقائي المباشر", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        val sub = when {
-                            downloadProgress != null -> "جاري تنزيل التحديث... ${downloadProgress}%"
-                            updateInfo?.updateAvailable == true -> "يتوفر إصدار جديد v${updateInfo?.latestVersion}"
-                            updateInfo != null -> "أنت على أحدث إصدار (v$currentVersion)"
-                            else -> "الإصدار الحالي v$currentVersion"
-                        }
-                        Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("الوضع الداكن", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (isDarkTheme) "ثيم Zen Inspired الداكن" else "ثيم Zen Inspired الفاتح",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    if (updateInfo?.updateAvailable == true && !updateInfo?.apkDownloadUrl.isNullOrBlank()) {
-                        Button(
-                            enabled = downloadProgress == null,
-                            onClick = {
-                                val url = updateInfo?.apkDownloadUrl ?: return@Button
-                                downloadProgress = 0
-                                scope.launch {
-                                    val res = AppUpdater.downloadAndInstall(context, url) { pct ->
-                                        downloadProgress = pct
-                                    }
-                                    downloadProgress = null
-                                    res.onFailure { err ->
-                                        Toast.makeText(context, err.message ?: "تعذر التحديث", Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            },
-                            shape = MaterialTheme.shapes.medium
-                        ) {
-                            Text("تحديث الآن")
-                        }
-                    } else {
-                        OutlinedButton(
-                            enabled = !checkingUpdate && downloadProgress == null,
-                            onClick = {
-                                checkingUpdate = true
-                                scope.launch {
-                                    val res = AppUpdater.checkForUpdate(context)
-                                    checkingUpdate = false
-                                    res.onSuccess { info ->
-                                        updateInfo = info
-                                        if (!info.updateAvailable) {
-                                            Toast.makeText(context, "التطبيق محدّث على آخر إصدار", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }.onFailure { err ->
-                                        Toast.makeText(context, "تعذر فحص التحديثات: ${err.message}", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            shape = MaterialTheme.shapes.medium
-                        ) {
-                            Text(if (checkingUpdate) "جاري الفحص..." else "فحص")
-                        }
-                    }
+                    Switch(checked = isDarkTheme, onCheckedChange = onToggleDarkTheme)
                 }
-                if (downloadProgress != null) {
-                    LinearProgressIndicator(
-                        progress = { (downloadProgress ?: 0) / 100f },
-                        modifier = Modifier.fillMaxWidth()
+            }
+
+            // قفل التطبيق بالبصمة
+            val bioPrefs = remember { context.getSharedPreferences("sanad_security_prefs", Context.MODE_PRIVATE) }
+            var bioEnabled by remember { mutableStateOf(bioPrefs.getBoolean("biometric_lock", false)) }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("قفل التطبيق بالبصمة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "تأمين فتح سند بالبصمة أو رمز الجهاز",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = bioEnabled,
+                        onCheckedChange = { checked ->
+                            bioEnabled = checked
+                            bioPrefs.edit().putBoolean("biometric_lock", checked).apply()
+                        }
                     )
                 }
             }
-        }
 
-        // إلغاء الاقتران
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Row(
-                modifier = Modifier.padding(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            // حالة الاتصال بالخادم
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Icon(Icons.Default.LinkOff, contentDescription = null, tint = StatusCritical)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("فك ارتباط الجهاز", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("تبقى جلستك محفوظة دائماً حتى تختار فك الارتباط أو الإلغاء من الخادم", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("الخادم المرتبط (Host)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        val (dotColor, statusText) = when (connectionStatus) {
+                            ConnectionStatus.CONNECTED -> StatusSuccess to "متصل"
+                            ConnectionStatus.CONNECTING -> StatusWarning to "جاري الاتصال..."
+                            ConnectionStatus.DISCONNECTED -> StatusCritical to "غير متصل"
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                            Text(text = statusText, style = MaterialTheme.typography.labelSmall, color = dotColor)
+                        }
+                    }
+                    Text(
+                        text = serverUrl,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = SanadMonoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            onSyncAll()
+                            Toast.makeText(context, "جاري مزامنة الرسائل وجهات الاتصال...", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("مزامنة فورية مع الخادم")
+                    }
                 }
-                TextButton(
-                    onClick = { showUnpairConfirm = true },
-                    colors = ButtonDefaults.textButtonColors(contentColor = StatusCritical)
+            }
+
+            // صلاحية الإشعارات والبطارية
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isNotificationAccessGranted) Icons.Default.CheckCircle else Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = if (isNotificationAccessGranted) StatusSuccess else StatusWarning,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("الوصول للإشعارات والرد المباشر", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (isNotificationAccessGranted) "مفعّل — يلتقط الرسائل حياً" else "غير مفعّل — يلزم التفعيل لقراءة الإشعارات",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (!isNotificationAccessGranted) {
+                            Button(onClick = onOpenNotificationSettings, shape = RoundedCornerShape(8.dp)) {
+                                Text("تفعيل")
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("العمل في الخلفية 24/7", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "استثناء سند من تحسين البطارية لمنع تأخر الإشعارات",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                                }.onFailure {
+                                    Toast.makeText(context, "افتح إعدادات البطارية للتطبيق واختر (غير مقيد)", Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text("إعداد")
+                        }
+                    }
+                }
+            }
+
+            // التحديث التلقائي المباشر
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("التحديث التلقائي المباشر", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            val sub = when {
+                                downloadProgress != null -> "جاري تنزيل التحديث... ${downloadProgress}%"
+                                updateInfo?.updateAvailable == true -> "يتوفر إصدار جديد v${updateInfo?.latestVersion}"
+                                updateInfo != null -> "أنت على أحدث إصدار (v$currentVersion)"
+                                else -> "الإصدار الحالي v$currentVersion"
+                            }
+                            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (updateInfo?.updateAvailable == true && !updateInfo?.apkDownloadUrl.isNullOrBlank()) {
+                            Button(
+                                enabled = downloadProgress == null,
+                                shape = RoundedCornerShape(8.dp),
+                                onClick = {
+                                    val url = updateInfo?.apkDownloadUrl ?: return@Button
+                                    downloadProgress = 0
+                                    scope.launch {
+                                        val res = AppUpdater.downloadAndInstall(context, url) { pct -> downloadProgress = pct }
+                                        downloadProgress = null
+                                        res.onFailure { err ->
+                                            Toast.makeText(context, err.message ?: "تعذر التحديث", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                            ) { Text("تحديث") }
+                        } else {
+                            OutlinedButton(
+                                enabled = !checkingUpdate && downloadProgress == null,
+                                shape = RoundedCornerShape(8.dp),
+                                onClick = {
+                                    checkingUpdate = true
+                                    scope.launch {
+                                        val res = AppUpdater.checkForUpdate(context)
+                                        checkingUpdate = false
+                                        res.onSuccess { info ->
+                                            updateInfo = info
+                                            if (!info.updateAvailable) {
+                                                Toast.makeText(context, "التطبيق محدّث على آخر إصدار", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }.onFailure { err ->
+                                            Toast.makeText(context, "تعذر فحص التحديثات: ${err.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            ) { Text(if (checkingUpdate) "فحص..." else "فحص") }
+                        }
+                    }
+                    if (downloadProgress != null) {
+                        LinearProgressIndicator(
+                            progress = { (downloadProgress ?: 0) / 100f },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
+            // سجل الأعطال والتشخيص المحلي
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("سجل استقرار التطبيق", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    if (lastCrash.isNullOrBlank()) {
+                        Text(
+                            "لا توجد أعطال مسجّلة. التطبيق يعمل باستقرار.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusSuccess
+                        )
+                    } else {
+                        Text(
+                            text = lastCrash!!.take(400),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = SanadMonoFontFamily),
+                            color = StatusCritical
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("sanad_crash", lastCrash))
+                                        Toast.makeText(context, "تم نسخ سجل العطل", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                shape = RoundedCornerShape(8.dp)
+                            ) { Text("نسخ السجل") }
+                            TextButton(onClick = {
+                                SanadApplication.clearLastCrash(context)
+                                lastCrash = null
+                            }) { Text("مسح") }
+                        }
+                    }
+                }
+            }
+
+            // فك الارتباط
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("خروج")
+                    Icon(Icons.Default.LinkOff, contentDescription = null, tint = StatusCritical, modifier = Modifier.size(18.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("فك ارتباط الجهاز", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "تسجيل الخروج وحذف مفاتيح الجلسة المحلية",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(
+                        onClick = { showUnpairConfirm = true },
+                        colors = ButtonDefaults.textButtonColors(contentColor = StatusCritical)
+                    ) { Text("خروج") }
                 }
             }
         }
@@ -363,6 +397,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showUnpairConfirm = false },
             containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(10.dp),
             title = { Text("تأكيد فك الارتباط") },
             text = { Text("هل تريد تسجيل الخروج وفك ارتباط هذا الهاتف بالخادم؟") },
             confirmButton = {
@@ -371,6 +406,7 @@ fun SettingsScreen(
                         showUnpairConfirm = false
                         onUnpair()
                     },
+                    shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = StatusCritical)
                 ) { Text("فك الارتباط") }
             },

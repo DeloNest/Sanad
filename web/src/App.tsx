@@ -31,8 +31,10 @@ import ConversationsPanel from './ConversationsPanel';
 import JobsHub from './JobsHub';
 import { MessageContent } from './MessageContent';
 import { DesktopWindowBar, ProviderBrandIcon, ProviderCards } from './ProviderCards';
+import { ProvidersCatalogPanel } from './ProvidersCatalogPanel';
 import RoutinesAndSkillsPanel from './RoutinesAndSkillsPanel';
 import ServicesHub from './ServicesHub';
+import { SystemDoctorPanel } from './SystemDoctorPanel';
 import { QrBox } from './QrBox';
 import { SetupStatus, SetupWizard } from './SetupWizard';
 
@@ -734,30 +736,57 @@ export function App() {
     }
   }
 
-  async function addModel() {
-    if (!modelsData || !formModel.trim() || !formBaseUrl.trim()) return;
+  async function addModel(override?: {
+    provider?: string;
+    base_url?: string;
+    model?: string;
+    profile?: 'reasoner' | 'fast';
+  }) {
+    if (!modelsData) return;
+    const targetModel = (override?.model ?? formModel).trim();
+    const targetUrl = (override?.base_url ?? formBaseUrl).trim();
+    const targetProfile = override?.profile ?? formProfile;
+    if (!targetModel || !targetUrl) return;
+
     const profiles = structuredClone(modelsData.config.profiles);
-    const target = profiles[formProfile] || { chain: [], tools: formProfile === 'reasoner', cloud: formProvider !== 'ollama', enabled: true };
     const presetObj = PROVIDER_CATALOG.find((p) => p.id === formProvider);
-    const cleanUrl = formBaseUrl.trim().replace(/\/$/, '');
-    const cleanModel = formModel.trim();
-    // استبدال أي نموذج مطابق سابقاً ووضع النموذج الجديد في المقدمة ليعمل فوراً
-    target.chain = target.chain.filter((e) => !(e.base_url.replace(/\/$/, '') === cleanUrl && e.model === cleanModel));
+    const resolvedProvider =
+      override?.provider ||
+      (targetUrl.startsWith('cli://')
+        ? `cli_${targetUrl.slice(6)}`
+        : targetUrl.includes('api.anthropic.com')
+          ? 'anthropic'
+          : targetUrl.includes('11434')
+            ? 'ollama'
+            : presetObj?.provider || 'openai_compat');
+    const isLocal =
+      resolvedProvider === 'ollama' ||
+      resolvedProvider.startsWith('cli_') ||
+      targetUrl.includes('127.0.0.1') ||
+      targetUrl.includes('localhost');
+    const target = profiles[targetProfile] || {
+      chain: [],
+      tools: targetProfile === 'reasoner',
+      cloud: !isLocal,
+      enabled: true,
+    };
+    const cleanUrl = targetUrl.replace(/\/$/, '');
+    target.chain = target.chain.filter((e) => !(e.base_url.replace(/\/$/, '') === cleanUrl && e.model === targetModel));
     target.chain.unshift({
-      provider: presetObj?.provider || 'openai_compat',
+      provider: resolvedProvider,
       base_url: cleanUrl,
-      model: cleanModel,
-      api_key: formApiKey.trim() || undefined,
-      timeout_s: 60,
+      model: targetModel,
+      api_key: override ? undefined : formApiKey.trim() || undefined,
+      timeout_s: resolvedProvider.startsWith('cli_') ? 120 : 60,
     });
-    profiles[formProfile] = target;
+    profiles[targetProfile] = target;
     await apiFetch('/v1/web/models', {
       method: 'POST',
       body: JSON.stringify({ profiles, policy: modelsData.config.policy }),
     });
     setFormApiKey('');
     setShowAddModel(false);
-    notify('تم حفظ النموذج وتفعيله بنجاح');
+    notify(`تم حفظ وتفعيل ${targetModel} بنجاح`);
     loadAll();
   }
 
@@ -1762,16 +1791,31 @@ export function App() {
                           )}
 
                           <div className="flex items-center justify-between pt-2 border-t" style={{ borderColor: 'var(--s-border)' }}>
-                            <Button size="sm" variant="secondary" disabled={fetchingModels} onClick={fetchAvailableModels}>
+                            <Button size="sm" variant="secondary" disabled={fetchingModels || formBaseUrl.startsWith('cli://')} onClick={fetchAvailableModels}>
                               {fetchingModels ? 'جاري الجلب...' : 'جلب النماذج المتاحة'}
                             </Button>
-                            <Button size="sm" onClick={addModel}>
+                            <Button size="sm" onClick={() => addModel()}>
                               حفظ وتفعيل النموذج
                             </Button>
                           </div>
                         </div>
                       </div>
                     )}
+
+                    <ProvidersCatalogPanel
+                      onSelectProvider={(p) => {
+                        setFormProvider(p.id);
+                        setFormBaseUrl(p.base_url);
+                        setFormModel(p.default_model);
+                        setFetchedModels([]);
+                        setShowAddModel(true);
+                        notify(`تم تجهيز إعدادات ${p.name}`);
+                      }}
+                      onQuickActivate={async (entry) => {
+                        await addModel(entry);
+                      }}
+                      onNotify={notify}
+                    />
 
                     <ProviderCards
                       models={configuredModels}
@@ -2315,6 +2359,15 @@ export function App() {
                         <span>تسجيل الخروج</span>
                       </Button>
                     </div>
+
+                    {/* System Doctor Diagnostics */}
+                    <SystemDoctorPanel
+                      onNavigateTab={(actionTab) => {
+                        if (actionTab === 'settings:models') setSection('models');
+                        else if (actionTab === 'settings:devices') setSection('security');
+                        else if (actionTab === 'accounts') setSection('integrations');
+                      }}
+                    />
 
                     {/* Admin Profile */}
                     <div className="s-settings-group">

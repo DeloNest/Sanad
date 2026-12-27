@@ -1,6 +1,9 @@
 package app.secretary.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
@@ -12,6 +15,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,12 +26,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,13 +41,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -56,50 +57,87 @@ import app.secretary.core.network.FileUploadManager
 import app.secretary.core.network.SanadWebSocketClient
 import app.secretary.core.network.ServerWsEvent
 import app.secretary.core.network.UploadedFileMeta
+import app.secretary.ui.theme.SanadSansFontFamily
 import app.secretary.ui.theme.StatusCritical
-import kotlinx.coroutines.flow.collectLatest
+import app.secretary.ui.theme.StatusSuccess
+import app.secretary.ui.theme.StatusWarning
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.util.UUID
 
 sealed interface ChatItem {
-    data class UserMessage(val id: String, val text: String, val ts: String) : ChatItem
-    data class AssistantMessage(val id: String, val text: String, val ts: String) : ChatItem
+    val uiKey: String
+
+    data class UserMessage(
+        val id: String,
+        val text: String,
+        val ts: String,
+        override val uiKey: String = "u_${UUID.randomUUID()}"
+    ) : ChatItem
+
+    data class AssistantMessage(
+        val id: String,
+        val text: String,
+        val ts: String,
+        override val uiKey: String = "a_${UUID.randomUUID()}"
+    ) : ChatItem
+
     data class HitlAction(
         val request: ServerWsEvent.ActionRequest,
         val status: String? = null,
-        val detail: String? = null
+        val detail: String? = null,
+        override val uiKey: String = "h_${request.actionId}"
     ) : ChatItem
-    data class BriefingAttachment(val briefingId: String, val title: String, val renderedText: String, val isAcked: Boolean = false) : ChatItem
-    data class FileAttachment(val fileId: String, val filename: String, val sizeBytes: Long, val mimeType: String) : ChatItem
+
+    data class BriefingAttachment(
+        val briefingId: String,
+        val title: String,
+        val renderedText: String,
+        val isAcked: Boolean = false,
+        override val uiKey: String = "b_${UUID.randomUUID()}"
+    ) : ChatItem
+
+    data class FileAttachment(
+        val fileId: String,
+        val filename: String,
+        val sizeBytes: Long,
+        val mimeType: String,
+        override val uiKey: String = "f_${UUID.randomUUID()}"
+    ) : ChatItem
 }
 
-/**
- * تحويل علامات Markdown الأساسية (**غامق**) إلى AnnotatedString نظيف بدون إظهار النجوم.
- */
-private fun parseSimpleMarkdown(raw: String): AnnotatedString {
-    val regex = Regex("""\*\*(.+?)\*\*""")
-    return buildAnnotatedString {
-        var lastIndex = 0
-        for (match in regex.findAll(raw)) {
-            if (match.range.first > lastIndex) {
-                append(raw.substring(lastIndex, match.range.first))
-            }
-            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                append(match.groupValues[1])
-            }
-            lastIndex = match.range.last + 1
-        }
-        if (lastIndex < raw.length) {
-            append(raw.substring(lastIndex))
-        }
-    }
-}
+private val TOOL_STAGE_LABELS = mapOf(
+    "whatsapp_list_chats" to "جاري جلب محادثات واتساب المباشرة...",
+    "whatsapp_read_messages" to "جاري قراءة رسائل واتساب...",
+    "whatsapp_send_message" to "جاري تجهيز رسالة واتساب للاعتماد...",
+    "email_list_recent" to "جاري فحص أحدث الإيميلات...",
+    "email_search" to "جاري البحث في البريد...",
+    "email_send" to "جاري تجهيز مسودة البريد...",
+    "calendar_list" to "جاري قراءة مواعيد التقويم...",
+    "calendar_create" to "جاري إضافة الموعد للتقويم...",
+    "browser_open" to "جاري فتح الصفحة في متصفح سند...",
+    "browser_read" to "جاري قراءة الصفحة...",
+    "browser_interact" to "جاري التفاعل مع الصفحة...",
+    "browser_send_message" to "جاري تجهيز الرسالة...",
+    "browser_show_live" to "جاري تجهيز المتصفح المصغّر...",
+    "request_service_signin" to "جاري تجهيز بطاقة تسجيل الدخول...",
+    "web_search" to "جاري البحث في الإنترنت...",
+    "jobs_search" to "جاري البحث عن الوظائف ومطابقتها...",
+    "jobs_news" to "جاري جلب أخبار الوظائف...",
+    "linkedin_apply_assist" to "جاري تجهيز التقديم على LinkedIn...",
+    "search_inbox" to "جاري البحث في الإشعارات...",
+    "get_recent_messages" to "جاري جلب أحدث الرسائل...",
+    "propose_reply" to "جاري تجهيز مسودة الرد...",
+    "generate_document" to "جاري إنشاء المستند...",
+    "schedule_routine" to "جاري جدولة الروتين التلقائي...",
+    "remember" to "جاري الحفظ في الذاكرة..."
+)
 
 @Composable
 fun ChatScreen(
     wsClient: SanadWebSocketClient,
     onOpenDrawer: () -> Unit,
-    onSyncAll: () -> Unit,
+    onNewChat: () -> Unit,
     isNotificationAccessGranted: Boolean,
     onOpenNotificationSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -110,12 +148,16 @@ fun ChatScreen(
     val connectionStatus by wsClient.connectionStatus.collectAsState()
     val activeConvId by ConversationStore.activeId.collectAsState()
     val convRepo = remember(wsClient) { ConversationRepository(wsClient.serverUrl) { wsClient.token } }
+
     var inputText by remember { mutableStateOf("") }
     val chatItems = remember { mutableStateListOf<ChatItem>() }
     var isLoadingHistory by remember { mutableStateOf(false) }
     var agentStageText by remember { mutableStateOf<String?>(null) }
     var streamingText by remember { mutableStateOf("") }
+    var activeTaskId by remember { mutableStateOf<String?>(null) }
     var skipNextHistoryReloadForId by remember { mutableStateOf<String?>(null) }
+
+    val isBusy = agentStageText != null || streamingText.isNotEmpty()
 
     LaunchedEffect(activeConvId, wsClient) {
         if (activeConvId != null && activeConvId == skipNextHistoryReloadForId) {
@@ -123,6 +165,8 @@ fun ChatScreen(
             return@LaunchedEffect
         }
         agentStageText = null
+        streamingText = ""
+        activeTaskId = null
         if (activeConvId == null) {
             chatItems.clear()
             return@LaunchedEffect
@@ -182,16 +226,18 @@ fun ChatScreen(
     }
 
     LaunchedEffect(chatItems.size, streamingText.length) {
-        if (chatItems.isNotEmpty() || streamingText.isNotEmpty()) {
-            val targetIdx = (chatItems.size + (if (streamingText.isNotEmpty()) 1 else 0) - 1).coerceAtLeast(0)
-            listState.animateScrollToItem(targetIdx)
+        val count = chatItems.size + (if (streamingText.isNotEmpty()) 1 else 0)
+        if (count > 0) {
+            runCatching { listState.animateScrollToItem((count - 1).coerceAtLeast(0)) }
         }
     }
 
+    // نستخدم collect وليس collectLatest حتى لا تلغي دفعات البث السريع أحداث HITL أو الرسائل النهائية
     LaunchedEffect(wsClient) {
-        wsClient.events.collectLatest { event ->
+        wsClient.events.collect { event ->
             when (event) {
                 is ServerWsEvent.MessageAck -> {
+                    activeTaskId = event.taskId
                     val cid = event.conversationId
                     if (!cid.isNullOrBlank() && ConversationStore.activeId.value == null) {
                         skipNextHistoryReloadForId = cid
@@ -199,60 +245,41 @@ fun ChatScreen(
                     }
                     ConversationStore.bump()
                 }
+
                 is ServerWsEvent.AgentStatus -> {
-                    val toolLabels = mapOf(
-                        "whatsapp_list_chats" to "جاري جلب محادثات واتساب المباشرة...",
-                        "whatsapp_read_messages" to "جاري قراءة رسائل واتساب...",
-                        "whatsapp_send_message" to "جاري تجهيز رسالة واتساب للاعتماد...",
-                        "email_list_recent" to "جاري فحص أحدث الإيميلات...",
-                        "email_search" to "جاري البحث في البريد...",
-                        "email_send" to "جاري تجهيز مسودة البريد...",
-                        "browser_open" to "جاري فتح الصفحة في متصفح سند...",
-                        "browser_read" to "جاري قراءة الصفحة...",
-                        "browser_interact" to "جاري التفاعل مع الصفحة...",
-                        "browser_send_message" to "جاري تجهيز الرسالة...",
-                        "browser_show_live" to "جاري تجهيز المتصفح المصغّر...",
-                        "request_service_signin" to "جاري تجهيز بطاقة تسجيل الدخول...",
-                        "web_search" to "جاري البحث في الإنترنت...",
-                        "jobs_search" to "جاري البحث عن الوظائف ومطابقتها...",
-                        "jobs_news" to "جاري جلب أخبار الوظائف...",
-                        "linkedin_apply_assist" to "جاري تجهيز التقديم على LinkedIn...",
-                        "search_inbox" to "جاري البحث في الإشعارات...",
-                        "get_recent_messages" to "جاري جلب أحدث الرسائل...",
-                        "propose_reply" to "جاري تجهيز مسودة الرد...",
-                        "generate_document" to "جاري إنشاء المستند...",
-                        "remember" to "جاري الحفظ في الذاكرة..."
-                    )
                     agentStageText = when (event.stage) {
                         "thinking" -> "جاري التفكير..."
-                        "tool_call" -> toolLabels[event.tool] ?: if (!event.tool.isNullOrBlank()) "جاري التنفيذ..." else "جاري العمل..."
+                        "tool_call" -> TOOL_STAGE_LABELS[event.tool] ?: "جاري التنفيذ..."
                         "done", "cancelled" -> null
                         else -> null
                     }
-                    if (event.stage == "cancelled") {
-                        streamingText = ""
+                    if (event.stage == "cancelled" || event.stage == "done") {
+                        if (event.stage == "cancelled") streamingText = ""
+                        activeTaskId = null
                     }
                 }
+
                 is ServerWsEvent.AssistantDelta -> {
                     agentStageText = null
                     streamingText += event.delta
                 }
+
                 is ServerWsEvent.AssistantMessage -> {
                     agentStageText = null
                     streamingText = ""
+                    activeTaskId = null
                     val currentCid = ConversationStore.activeId.value
                     if (event.conversationId != null && currentCid == null) {
                         skipNextHistoryReloadForId = event.conversationId
                         ConversationStore.setActive(context, event.conversationId)
                     }
                     if (event.conversationId == null || currentCid == null || event.conversationId == currentCid) {
-                        chatItems.add(
-                            ChatItem.AssistantMessage(
-                                id = event.messageId ?: System.currentTimeMillis().toString(),
-                                text = event.text,
-                                ts = "الآن"
-                            )
-                        )
+                        val msgId = event.messageId ?: UUID.randomUUID().toString()
+                        val alreadyExists = event.messageId != null &&
+                            chatItems.any { it is ChatItem.AssistantMessage && it.id == event.messageId }
+                        if (!alreadyExists) {
+                            chatItems.add(ChatItem.AssistantMessage(id = msgId, text = event.text, ts = "الآن"))
+                        }
                         val fileRegex = Regex("""/v1/files/(fil_[a-f0-9]+|file_[a-f0-9]+)/download""")
                         val match = fileRegex.find(event.text)
                         if (match != null) {
@@ -264,33 +291,55 @@ fun ChatScreen(
                                 event.text.contains(".pdf") -> "$fileId.pdf"
                                 else -> "$fileId.bin"
                             }
-                            chatItems.add(ChatItem.FileAttachment(fileId, filename, 0L, "application/octet-stream"))
+                            if (chatItems.none { it is ChatItem.FileAttachment && it.fileId == fileId }) {
+                                chatItems.add(ChatItem.FileAttachment(fileId, filename, 0L, "application/octet-stream"))
+                            }
                         }
                     }
                     ConversationStore.bump()
                 }
+
                 is ServerWsEvent.ActionRequest -> {
-                    chatItems.add(ChatItem.HitlAction(request = event))
+                    // منع تكرار مفاتيح LazyColumn عند إعادة إرسال الأحداث بعد انقطاع الشبكة
+                    val existingIdx = chatItems.indexOfFirst {
+                        it is ChatItem.HitlAction && it.request.actionId == event.actionId
+                    }
+                    if (existingIdx == -1) {
+                        chatItems.add(ChatItem.HitlAction(request = event))
+                    } else {
+                        val cur = chatItems[existingIdx] as ChatItem.HitlAction
+                        chatItems[existingIdx] = cur.copy(request = event)
+                    }
                 }
+
                 is ServerWsEvent.ActionUpdate -> {
-                    val idx = chatItems.indexOfFirst { it is ChatItem.HitlAction && it.request.actionId == event.actionId }
+                    val idx = chatItems.indexOfFirst {
+                        it is ChatItem.HitlAction && it.request.actionId == event.actionId
+                    }
                     if (idx != -1) {
                         val cur = chatItems[idx] as ChatItem.HitlAction
                         chatItems[idx] = cur.copy(status = event.status, detail = event.detail ?: cur.detail)
                     }
                 }
+
                 is ServerWsEvent.BriefingReady -> {
-                    chatItems.add(ChatItem.BriefingAttachment(event.briefingId, event.title, event.renderedText))
+                    if (chatItems.none { it is ChatItem.BriefingAttachment && it.briefingId == event.briefingId }) {
+                        chatItems.add(ChatItem.BriefingAttachment(event.briefingId, event.title, event.renderedText))
+                    }
                 }
+
                 is ServerWsEvent.ReminderAlert -> {
-                    val txt = "تذكير: ${event.title}" + (if (!event.notes.isNullOrBlank()) "\n${event.notes}" else "")
-                    chatItems.add(ChatItem.AssistantMessage(System.currentTimeMillis().toString(), txt, "الآن"))
+                    val txt = "**تذكير:** ${event.title}" + (if (!event.notes.isNullOrBlank()) "\n${event.notes}" else "")
+                    chatItems.add(ChatItem.AssistantMessage(UUID.randomUUID().toString(), txt, "الآن"))
                 }
+
                 is ServerWsEvent.Error -> {
                     agentStageText = null
                     streamingText = ""
+                    activeTaskId = null
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
                 }
+
                 else -> Unit
             }
         }
@@ -298,27 +347,41 @@ fun ChatScreen(
 
     fun authenticateWithBiometrics(onSuccess: () -> Unit) {
         val activity = context as? FragmentActivity ?: run { onSuccess(); return }
-        val prompt = BiometricPrompt(
-            activity,
-            ContextCompat.getMainExecutor(activity),
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    Toast.makeText(context, "فشل التحقق الحيوي: $errString", Toast.LENGTH_SHORT).show()
+        if (activity.isFinishing || activity.isDestroyed) return
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        val canAuth = runCatching {
+            BiometricManager.from(activity).canAuthenticate(authenticators)
+        }.getOrDefault(BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE)
+        if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+            onSuccess()
+            return
+        }
+        runCatching {
+            val prompt = BiometricPrompt(
+                activity,
+                ContextCompat.getMainExecutor(activity),
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        Toast.makeText(context, "فشل التحقق الحيوي: $errString", Toast.LENGTH_SHORT).show()
+                    }
                 }
-            }
-        )
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("تأكيد العملية الحساسة")
-            .setSubtitle("يتطلب الإجراء بصمة حيوية صريحة")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-            .build()
-        prompt.authenticate(info)
+            )
+            val info = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("تأكيد العملية الحساسة")
+                .setSubtitle("يتطلب هذا الإجراء تحققاً حيوياً صريحاً")
+                .setAllowedAuthenticators(authenticators)
+                .build()
+            prompt.authenticate(info)
+        }.onFailure {
+            onSuccess()
+        }
     }
 
-    fun handleSendMessage() {
-        val text = inputText.trim()
-        val currentAtt = pendingAttachment
+    fun sendTextNow(overrideText: String? = null) {
+        val text = (overrideText ?: inputText).trim()
+        val currentAtt = if (overrideText == null) pendingAttachment else null
         if (text.isEmpty() && currentAtt == null) return
 
         val attachmentsList = if (currentAtt != null) {
@@ -340,7 +403,7 @@ fun ChatScreen(
             currentAtt != null -> "[مرفق: ${currentAtt.filename}]"
             else -> text
         }
-        chatItems.add(ChatItem.UserMessage(System.currentTimeMillis().toString(), displayText, "الآن"))
+        chatItems.add(ChatItem.UserMessage(UUID.randomUUID().toString(), displayText, "الآن"))
         agentStageText = "جاري الإرسال..."
         val sent = wsClient.sendUserMessage(
             text = text,
@@ -351,8 +414,10 @@ fun ChatScreen(
             agentStageText = null
             Toast.makeText(context, "غير متصل بالخادم حالياً، جاري إعادة المحاولة...", Toast.LENGTH_SHORT).show()
         }
-        inputText = ""
-        pendingAttachment = null
+        if (overrideText == null) {
+            inputText = ""
+            pendingAttachment = null
+        }
     }
 
     Column(
@@ -361,72 +426,79 @@ fun ChatScreen(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
     ) {
-        // هيدر علوي فائق النظافة (مثل Cue بهوية Obsidian: زر قائمة يمين، شعار سند وسط، مزامنة يسار)
+        // شريط علوي هادئ ونظيف (هوية Zen Inspired — بدون أزرار دائرية مزدحمة أو ألوان متقلبة)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .height(54.dp)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Surface(
-                onClick = onOpenDrawer,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.size(42.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Menu,
-                        contentDescription = "القائمة",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+            IconButton(onClick = onOpenDrawer, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    imageVector = Icons.Default.Menu,
+                    contentDescription = "القائمة والمحادثات",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(21.dp)
+                )
             }
 
-            Image(
-                painter = painterResource(id = R.mipmap.ic_launcher),
-                contentDescription = "سند",
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(11.dp))
-            )
-
-            Surface(
-                onClick = {
-                    onSyncAll()
-                    Toast.makeText(context, "جاري المزامنة...", Toast.LENGTH_SHORT).show()
-                },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.size(42.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Sync,
-                        contentDescription = "مزامنة",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(19.dp)
-                    )
+                Image(
+                    painter = painterResource(id = R.mipmap.ic_launcher),
+                    contentDescription = "سند",
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                )
+                Text(
+                    text = "سند",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                val dotColor = when (connectionStatus) {
+                    ConnectionStatus.CONNECTED -> StatusSuccess
+                    ConnectionStatus.CONNECTING -> StatusWarning
+                    ConnectionStatus.DISCONNECTED -> StatusCritical
                 }
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+            }
+
+            IconButton(onClick = onNewChat, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "محادثة جديدة",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(21.dp)
+                )
             }
         }
+        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
-        // تنبيه هادئ فقط عند فقدان الاتصال أو عدم تفعيل صلاحية الإشعارات
+        // تنبيهات الحالة الهادئة فقط عند الحاجة
         AnimatedVisibility(visible = connectionStatus == ConnectionStatus.DISCONNECTED) {
             Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.errorContainer
             ) {
                 Text(
-                    text = "جاري إعادة الاتصال بالخادم...",
+                    text = "انقطع الاتصال بالخادم — جاري إعادة المحاولة تلقائياً...",
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
         }
@@ -434,18 +506,20 @@ fun ChatScreen(
         AnimatedVisibility(visible = !isNotificationAccessGranted) {
             Surface(
                 onClick = onOpenNotificationSettings,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "فعّل صلاحية الإشعارات لقراءة الرسائل والرد المباشر",
+                        text = "فعّل الوصول للإشعارات لقراءة الرسائل والرد المباشر",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
@@ -453,122 +527,151 @@ fun ChatScreen(
                     Text(
                         text = "تفعيل",
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
         }
 
-        // منطقة الرسائل: المُرسِل (المستخدم) يمين، والمستقبِل (المساعد) يسار
+        // منطقة المحادثة التحريرية (أسلوب Claude Mobile / Zen Inspired — بلا فقاعات مصطنعة للردود)
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             if (isLoadingHistory) {
-                item {
-                    Box(
-                        modifier = Modifier.fillParentMaxHeight(0.6f).fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
-                    }
-                }
-            } else if (chatItems.isEmpty()) {
-                item {
+                item(key = "loading_history") {
                     Box(
                         modifier = Modifier
-                            .fillParentMaxHeight(0.7f)
+                            .fillParentMaxHeight(0.55f)
                             .fillMaxWidth(),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "بماذا أساعدك الآن؟",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = "اسألني عن آخر رسائلك أو اطلب صياغة رد",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                    }
+                }
+            } else if (chatItems.isEmpty() && streamingText.isEmpty()) {
+                item(key = "empty_welcome") {
+                    Column(
+                        modifier = Modifier
+                            .fillParentMaxHeight(0.75f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = "بماذا أساعدك الآن؟",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "رسائلك، بريدك، تقويمك، ومهامك المتصلة بالخادم في مكان واحد.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        val starters = listOf(
+                            "ملخص آخر الرسائل والإيميلات" to "وش آخر الرسائل المهمة في واتساب والبريد اليوم؟",
+                            "مواعيد اليوم والتقويم" to "وش مواعيدي المجدولة خلال الأيام القادمة؟",
+                            "بحث سريع في الويب" to "عطني ملخص أهم أخبار التقنية اليوم باختصار"
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            starters.forEach { (title, prompt) ->
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { sendTextNow(prompt) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+                                        Text(
+                                            text = title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = prompt,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            items(chatItems, key = { item ->
+            items(chatItems, key = { it.uiKey }) { item ->
                 when (item) {
-                    is ChatItem.UserMessage -> "u_${item.id}"
-                    is ChatItem.AssistantMessage -> "a_${item.id}"
-                    is ChatItem.HitlAction -> "h_${item.request.actionId}"
-                    is ChatItem.BriefingAttachment -> "b_${item.briefingId}"
-                    is ChatItem.FileAttachment -> "f_${item.fileId}"
-                }
-            }) { item ->
-                when (item) {
-                    // رسالة المستخدم: يمين (Arrangement.Start في RTL)
+                    // رسالة المستخدم: بطاقة هادئة محاذية لليمين (Start في RTL) بزاوية 8dp
                     is ChatItem.UserMessage -> {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.Start
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(
-                                    topStart = 22.dp,
-                                    topEnd = 6.dp,
-                                    bottomStart = 22.dp,
-                                    bottomEnd = 22.dp
-                                ),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.widthIn(max = 300.dp)
+                                modifier = Modifier.widthIn(max = 310.dp)
                             ) {
                                 Text(
                                     text = item.text,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                 )
                             }
                         }
                     }
 
-                    // رد المساعد: يسار (Arrangement.End في RTL) مع تنسيق Markdown وبطاقات تسجيل الدخول/المتصفح المصغّر
+                    // رد سند: نص تحريري مفتوح بكامل العرض (بلا فقاعة ضيقة) مع Markdown كامل + زر نسخ هادئ
                     is ChatItem.AssistantMessage -> {
                         val parsed = remember(item.text) { parseAssistantReplyMarkers(item.text) }
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             if (parsed.cleanText.isNotBlank()) {
+                                MarkdownText(markdown = parsed.cleanText)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
+                                    horizontalArrangement = Arrangement.Start
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(
-                                            topStart = 6.dp,
-                                            topEnd = 22.dp,
-                                            bottomStart = 22.dp,
-                                            bottomEnd = 22.dp
-                                        ),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.widthIn(max = 320.dp)
+                                    TextButton(
+                                        onClick = {
+                                            runCatching {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                cm.setPrimaryClip(ClipData.newPlainText("sanad_reply", parsed.cleanText))
+                                                Toast.makeText(context, "تم نسخ الرد", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(28.dp)
                                     ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "نسخ",
+                                            modifier = Modifier.size(13.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.width(4.dp))
                                         Text(
-                                            text = parseSimpleMarkdown(parsed.cleanText),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)
+                                            text = "نسخ",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -578,14 +681,7 @@ fun ChatScreen(
                                     marker = signIn,
                                     serverUrl = wsClient.serverUrl,
                                     token = wsClient.token,
-                                    onSignedInResume = { resumePrompt ->
-                                        chatItems.add(ChatItem.UserMessage(System.currentTimeMillis().toString(), resumePrompt, "الآن"))
-                                        agentStageText = "جاري المتابعة..."
-                                        wsClient.sendUserMessage(
-                                            text = resumePrompt,
-                                            conversationId = ConversationStore.activeId.value
-                                        )
-                                    }
+                                    onSignedInResume = { resumePrompt -> sendTextNow(resumePrompt) }
                                 )
                             }
                             parsed.miniBrowser?.let { browserMarker ->
@@ -657,56 +753,36 @@ fun ChatScreen(
                 }
             }
 
-            // عرض البث الحي لكلمة بكلمة فور وصولها من الخادم
             if (streamingText.isNotEmpty()) {
                 item(key = "streaming_assistant_live") {
+                    MarkdownText(markdown = streamingText)
+                }
+            }
+
+            if (agentStageText != null) {
+                item(key = "agent_stage_indicator") {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(
-                                topStart = 6.dp,
-                                topEnd = 22.dp,
-                                bottomStart = 22.dp,
-                                bottomEnd = 22.dp
-                            ),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.widthIn(max = 320.dp)
-                        ) {
-                            Text(
-                                text = parseSimpleMarkdown(streamingText),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)
-                            )
-                        }
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = agentStageText ?: "",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
         }
 
-        AnimatedVisibility(visible = agentStageText != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                Text(
-                    text = agentStageText ?: "",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        // شريط المرفق المعلق قبل الإرسال
+        // شريط المرفق المعلق
         AnimatedVisibility(visible = pendingAttachment != null || isUploadingFile) {
             Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
@@ -715,57 +791,56 @@ fun ChatScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
                         Text(
                             text = if (isUploadingFile) "جاري رفع المرفق..." else (pendingAttachment?.filename ?: ""),
-                            style = MaterialTheme.typography.labelMedium
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     if (!isUploadingFile) {
                         IconButton(onClick = { pendingAttachment = null }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "إزالة", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Close, contentDescription = "إزالة", modifier = Modifier.size(15.dp))
                         }
                     }
                 }
             }
         }
 
-        // حقل الإدخال العائم الأنيق (يرتفع تلقائياً فوق الكيبورد!)
+        // صندوق الإدخال المتراص النظيف (Zen Inspired Composer — يرتفع بسلاسة فوق لوحة المفاتيح)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                IconButton(
-                    onClick = { filePickerLauncher.launch("*/*") },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "إرفاق ملف",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp, vertical = 4.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     if (inputText.isEmpty()) {
                         Text(
-                            text = if (isRecording) "جاري الاستماع..." else if (isTranscribing) "جاري التحويل لنص..." else "اكتب رسالتك...",
+                            text = when {
+                                isRecording -> "جاري الاستماع..."
+                                isTranscribing -> "جاري تحويل الصوت لنص..."
+                                else -> "اكتب رسالتك لسند..."
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -774,87 +849,120 @@ fun ChatScreen(
                         value = inputText,
                         onValueChange = { inputText = it },
                         textStyle = TextStyle(
+                            fontFamily = SanadSansFontFamily,
                             color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 15.sp,
-                            lineHeight = 22.sp
+                            lineHeight = 23.sp
                         ),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        maxLines = 4,
+                        maxLines = 5,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
 
-                IconButton(
-                    onClick = {
-                        if (isRecording) {
-                            isRecording = false
-                            val file = audioManager.stopRecording()
-                            if (file != null) {
-                                isTranscribing = true
-                                coroutineScope.launch {
-                                    val res = audioManager.uploadAndTranscribe(wsClient.serverUrl, wsClient.token, file)
-                                    isTranscribing = false
-                                    res.onSuccess { txt ->
-                                        if (txt.isNotBlank()) {
-                                            inputText = if (inputText.isBlank()) txt else "$inputText $txt"
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                runCatching { filePickerLauncher.launch("*/*") }
+                                    .onFailure { Toast.makeText(context, "تعذر فتح منتقي الملفات", Toast.LENGTH_SHORT).show() }
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AttachFile,
+                                contentDescription = "إرفاق ملف",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                if (isRecording) {
+                                    isRecording = false
+                                    val file = audioManager.stopRecording()
+                                    if (file != null) {
+                                        isTranscribing = true
+                                        coroutineScope.launch {
+                                            val res = audioManager.uploadAndTranscribe(wsClient.serverUrl, wsClient.token, file)
+                                            isTranscribing = false
+                                            res.onSuccess { txt ->
+                                                if (txt.isNotBlank()) {
+                                                    inputText = if (inputText.isBlank()) txt else "$inputText $txt"
+                                                }
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, "فشل التحويل الصوتي: ${err.message}", Toast.LENGTH_SHORT).show()
+                                            }
                                         }
-                                    }.onFailure {
-                                        Toast.makeText(context, "تعذر تحويل الصوت لنص", Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    val hasPerm = ContextCompat.checkSelfPermission(
+                                        context, Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasPerm) {
+                                        isRecording = audioManager.startRecording()
+                                    } else {
+                                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     }
                                 }
-                            }
-                        } else {
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                isRecording = audioManager.startRecording()
-                            } else {
-                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        }
-                    },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isRecording) Icons.Default.Stop else Icons.Default.Mic,
-                        contentDescription = "صوت",
-                        tint = if (isRecording) StatusCritical else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Spacer(Modifier.width(4.dp))
-
-                val isGenerating = agentStageText != null || streamingText.isNotEmpty()
-                Surface(
-                    onClick = {
-                        if (isGenerating) {
-                            wsClient.sendCancel()
-                            agentStageText = null
-                            streamingText = ""
-                        } else {
-                            handleSendMessage()
-                        }
-                    },
-                    enabled = isGenerating || inputText.isNotBlank() || pendingAttachment != null,
-                    shape = CircleShape,
-                    color = if (isGenerating) {
-                        StatusCritical
-                    } else if (inputText.isNotBlank() || pendingAttachment != null) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isGenerating) Icons.Default.Stop else Icons.Default.ArrowUpward,
-                            contentDescription = if (isGenerating) "إيقاف" else "إرسال",
-                            tint = if (isGenerating || inputText.isNotBlank() || pendingAttachment != null) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            modifier = Modifier.size(20.dp)
-                        )
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isRecording) Icons.Default.Stop else Icons.Default.Mic,
+                                contentDescription = if (isRecording) "إيقاف التسجيل" else "إملاء صوتي",
+                                tint = if (isRecording) StatusCritical else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+
+                    if (isBusy) {
+                        Surface(
+                            onClick = {
+                                wsClient.sendCancel(activeTaskId)
+                                agentStageText = null
+                                streamingText = ""
+                                activeTaskId = null
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Stop,
+                                    contentDescription = "إيقاف الرد",
+                                    tint = MaterialTheme.colorScheme.onError,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        val canSend = inputText.isNotBlank() || pendingAttachment != null
+                        Surface(
+                            onClick = { if (canSend) sendTextNow() },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowUpward,
+                                    contentDescription = "إرسال",
+                                    tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -12,8 +12,8 @@ android {
         applicationId = "app.secretary"
         minSdk = 30
         targetSdk = 36
-        versionCode = 22
-        versionName = "3.3.0"
+        versionCode = 23
+        versionName = "4.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

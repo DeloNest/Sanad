@@ -155,6 +155,9 @@ class WhatsAppBridgeManager:
         candidates: list[Path] = []
         if env_dir:
             candidates.append(Path(env_dir) / "server.mjs")
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / "bridge" / "whatsapp" / "server.mjs")
         candidates.extend(
             [
                 Path("/app/bridge/whatsapp/server.mjs"),

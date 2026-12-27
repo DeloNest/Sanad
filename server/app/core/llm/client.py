@@ -18,19 +18,35 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.llm.budget import check_budget_available
+from app.core.llm.cli_providers import (
+    CLI_PROVIDER_IDS,
+    resolve_cli_provider,
+    stream_cli_provider,
+    test_cli_provider,
+)
 from app.core.llm.profiles import ChainEntry, ModelsConfig, load_models_config
 from app.core.safety.logging_filter import logger
 from app.db.models import LLMUsage
 
 # جدول تسعير افتراضي ($ لكل مليون توكن: إدخال، إخراج) في حال عدم تحديده في الإعدادات
 DEFAULT_MODEL_PRICING: dict[str, tuple[float, float]] = {
-    "gpt-4o": (2.50, 10.00),
+    "gpt-4.1": (2.00, 8.00),
     "gpt-4o-mini": (0.15, 0.60),
+    "gpt-4o": (2.50, 10.00),
+    "o4-mini": (1.10, 4.40),
+    "o3-mini": (1.10, 4.40),
+    "claude-sonnet-4": (3.00, 15.00),
+    "claude-opus-4": (15.00, 75.00),
     "claude-3-5-sonnet": (3.00, 15.00),
     "claude-3-5-haiku": (0.80, 4.00),
-    "claude-sonnet-4": (3.00, 15.00),
     "gemini-2.5-flash": (0.15, 0.60),
     "gemini-2.5-pro": (1.25, 10.00),
+    "deepseek-chat": (0.27, 1.10),
+    "deepseek-reasoner": (0.55, 2.19),
+    "grok-3-mini": (0.30, 0.50),
+    "grok-3": (3.00, 15.00),
+    "mistral-large": (2.00, 6.00),
+    "qwen-max": (1.60, 6.40),
 }
 
 
@@ -41,7 +57,11 @@ def estimate_cost_usd(
     entry: ChainEntry | None = None,
 ) -> float:
     """تقدير تكلفة الاستدعاء بالدولار الأمريكي."""
-    if entry and entry.provider == "ollama":
+    if entry and (
+        entry.provider == "ollama"
+        or entry.provider in CLI_PROVIDER_IDS
+        or entry.base_url.startswith("cli://")
+    ):
         return 0.0
     in_rate = entry.cost_per_1m_in if entry and entry.cost_per_1m_in is not None else None
     out_rate = entry.cost_per_1m_out if entry and entry.cost_per_1m_out is not None else None
@@ -149,8 +169,11 @@ class LLMClient:
 
         if (
             entry.provider == "ollama"
+            or entry.provider in CLI_PROVIDER_IDS
+            or entry.base_url.startswith("cli://")
             or "localhost" in entry.base_url
             or "127.0.0.1" in entry.base_url
+            or "host.docker.internal" in entry.base_url
             or "192.168." in entry.base_url
         ):
             return "local-no-key"
@@ -248,6 +271,49 @@ class LLMClient:
             t0 = time.perf_counter()
 
             try:
+                cli_prov = resolve_cli_provider(entry.provider, entry.base_url)
+                if cli_prov is not None:
+                    cli_parts: list[str] = []
+                    cli_ttft = 0
+                    async for delta in stream_cli_provider(
+                        provider=cli_prov,
+                        model=entry.model,
+                        messages=messages,
+                        timeout_s=max(entry.timeout_s, 90),
+                    ):
+                        if cli_ttft == 0:
+                            cli_ttft = int((time.perf_counter() - t0) * 1000)
+                        cli_parts.append(delta)
+                        yield LLMStreamEvent(type="text_delta", text=delta)
+                    cli_latency = int((time.perf_counter() - t0) * 1000)
+                    full_cli_text = "".join(cli_parts)
+                    await self._record_usage(
+                        session=session,
+                        profile=profile,
+                        model=f"{cli_prov}:{entry.model}",
+                        tokens_in=0,
+                        tokens_out=0,
+                        cost_est=0.0,
+                        latency_ms=cli_latency,
+                        sensitivity_max=sensitivity_max,
+                        ok=1,
+                    )
+                    yield LLMStreamEvent(
+                        type="done",
+                        response=LLMResponse(
+                            text=full_cli_text,
+                            tool_calls=[],
+                            model_used=f"{cli_prov}:{entry.model}",
+                            profile=profile,
+                            tokens_in=0,
+                            tokens_out=0,
+                            cost_est=0.0,
+                            latency_ms=cli_latency,
+                            ttft_ms=cli_ttft or cli_latency,
+                        ),
+                    )
+                    return
+
                 if entry.provider == "anthropic":
                     async for ev in self._stream_anthropic(
                         entry=entry,
@@ -593,6 +659,41 @@ class LLMClient:
             t0 = time.perf_counter()
 
             try:
+                cli_prov = resolve_cli_provider(entry.provider, entry.base_url)
+                if cli_prov is not None:
+                    cli_chunks: list[str] = []
+                    async for delta in stream_cli_provider(
+                        provider=cli_prov,
+                        model=entry.model,
+                        messages=messages,
+                        timeout_s=max(entry.timeout_s, 90),
+                    ):
+                        cli_chunks.append(delta)
+                    cli_latency = int((time.perf_counter() - t0) * 1000)
+                    full_cli = "".join(cli_chunks)
+                    await self._record_usage(
+                        session=session,
+                        profile=profile,
+                        model=f"{cli_prov}:{entry.model}",
+                        tokens_in=0,
+                        tokens_out=0,
+                        cost_est=0.0,
+                        latency_ms=cli_latency,
+                        sensitivity_max=sensitivity_max,
+                        ok=1,
+                    )
+                    return LLMResponse(
+                        text=full_cli,
+                        tool_calls=[],
+                        model_used=f"{cli_prov}:{entry.model}",
+                        profile=profile,
+                        tokens_in=0,
+                        tokens_out=0,
+                        cost_est=0.0,
+                        latency_ms=cli_latency,
+                        ttft_ms=cli_latency,
+                    )
+
                 if entry.provider == "anthropic":
                     final_resp: LLMResponse | None = None
                     async for ev in self._stream_anthropic(
@@ -713,11 +814,60 @@ async def test_model_connection(
     model: str,
     api_key: str | None = None,
     timeout_s: int = 15,
+    provider: str | None = None,
 ) -> dict[str, Any]:
-    """اختبار توافق واستجابة نموذج ذكاء اصطناعي محدد وفحص سرعته وجودة العربية."""
+    """اختبار توافق واستجابة نموذج ذكاء اصطناعي (OpenAI-compat / Anthropic / Local CLI)."""
+    cli_prov = resolve_cli_provider(provider or "", base_url)
+    if cli_prov is not None:
+        return await test_cli_provider(cli_prov, model=model, timeout_s=max(timeout_s, 25))
+
     effective_key = (api_key or "").strip() or "dummy-key"
+    base = base_url.rstrip("/")
+
+    # دعم اختبار Anthropic Messages API الأصلي مباشرة
+    if provider == "anthropic" or "api.anthropic.com" in base.lower():
+        start_t = time.perf_counter()
+        url = f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages"
+        try:
+            async with httpx.AsyncClient(timeout=float(timeout_s)) as hclient:
+                anth_resp = await hclient.post(
+                    url,
+                    headers={
+                        "x-api-key": effective_key,
+                        "anthropic-version": "2023-06-01",
+                        "content-type": "application/json",
+                    },
+                    json={
+                        "model": model,
+                        "max_tokens": 40,
+                        "messages": [
+                            {"role": "user", "content": "مرحباً سند، هل أنت متصل؟ أجب باقتضاب."}
+                        ],
+                    },
+                )
+                anth_resp.raise_for_status()
+                data = anth_resp.json()
+                blocks = data.get("content", [])
+                txt = "".join(
+                    str(b.get("text", ""))
+                    for b in blocks
+                    if isinstance(b, dict) and b.get("type") == "text"
+                )
+                return {
+                    "ok": True,
+                    "latency_ms": int((time.perf_counter() - start_t) * 1000),
+                    "sample_response": txt.strip(),
+                    "model_reported": data.get("model", model),
+                }
+        except Exception as e:
+            return {
+                "ok": False,
+                "latency_ms": int((time.perf_counter() - start_t) * 1000),
+                "error": f"{type(e).__name__}: {e}",
+            }
+
     client = AsyncOpenAI(
-        base_url=base_url.rstrip("/"),
+        base_url=base,
         api_key=effective_key,
         timeout=float(timeout_s),
     )

@@ -128,6 +128,10 @@ jobs:
           npm ci
           npm run build
 
+      - name: Install Bundled WhatsApp Bridge Dependencies
+        working-directory: bridge/whatsapp
+        run: npm ci --omit=dev
+
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
@@ -148,6 +152,7 @@ jobs:
             "--paths", "server",
             "--paths", "installers/windows",
             "--add-data", "web/dist;web/dist",
+            "--add-data", "bridge/whatsapp;bridge/whatsapp",
             "--add-data", "installers/windows/sanad.ico;.",
             "--collect-submodules", "app",
             "--collect-all", "uvicorn",
