@@ -68,6 +68,7 @@ class AgentRunner:
         trigger_event_id: str | None = None,
         task_id: str | None = None,
         has_attachments: bool = False,
+        image_attachments: list[dict[str, str]] | None = None,
         sensitivity_max: str = "normal",
         conversation_id: str | None = None,
         on_token: Callable[[str], Awaitable[None]] | None = None,
@@ -107,6 +108,22 @@ class AgentRunner:
             extra_history=history_messages,
             conversation_id=None if trigger_event_id else conversation_id,
         )
+
+        # دعم الوسائط المتعددة (Vision) للمرفقات الصورية العادية فقط (R-08)
+        if image_attachments and sensitivity_max == "normal" and messages:
+            content_blocks: list[dict[str, Any]] = [{"type": "text", "text": user_message}]
+            for img in image_attachments[:3]:
+                mime = str(img.get("mime") or "image/png")
+                b64 = str(img.get("base64") or "")
+                if mime.startswith("image/") and b64:
+                    content_blocks.append(
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:{mime};base64,{b64}"},
+                        }
+                    )
+            if len(content_blocks) > 1 and messages[-1].get("role") == "user":
+                messages[-1]["content"] = content_blocks
 
         from app.core.agent.conversations import ensure_conversation, touch_conversation
 
@@ -201,126 +218,201 @@ class AgentRunner:
                     }
                 )
 
+                self_hitl_tools = {
+                    "propose_reply",
+                    "schedule_message",
+                    "gmail_send",
+                    "calendar_create",
+                    "email_send",
+                    "whatsapp_send_message",
+                    "browser_send_message",
+                    "linkedin_apply_assist",
+                    "mcp_invoke_tool",
+                }
+
+                # التحقق المسبق من كل أداة في الدفعة لتقرير إمكانية التنفيذ المتوازي الآمن لأدوات القراءة (Tier 0)
+                prepared: list[
+                    tuple[
+                        Any,
+                        Any | None,
+                        Any | None,
+                        dict[str, Any] | None,
+                        Any | None,
+                        dict[str, Any] | None,
+                    ]
+                ] = []
                 for tc in resp.tool_calls:
                     tool = tool_registry.get(tc.name)
                     if not tool:
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tc.id,
-                                "content": json.dumps({"error": f"Tool '{tc.name}' not found"}),
-                            }
+                        prepared.append(
+                            (tc, None, None, None, None, {"error": f"Tool '{tc.name}' not found"})
                         )
                         continue
-
                     try:
                         args_data = json.loads(tc.arguments)
                         validated_args = tool.args_model.model_validate(args_data)
                     except Exception as parse_err:
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tc.id,
-                                "content": json.dumps({"error": f"Invalid arguments: {parse_err}"}),
-                            }
+                        prepared.append(
+                            (
+                                tc,
+                                None,
+                                None,
+                                None,
+                                None,
+                                {"error": f"Invalid arguments: {parse_err}"},
+                            )
                         )
                         continue
-
-                    # فحص السياسة قبل الزيادة (إصلاح خطأ off-by-one في حد الـ 12 أداة)
                     auth_decision = policy.authorize(tool, args_data, agent_session)
                     if not auth_decision.allowed:
+                        prepared.append((tc, None, None, None, None, auth_decision.as_tool_error()))
+                        continue
+                    agent_session.tool_calls_count += 1
+                    prepared.append((tc, tool, validated_args, args_data, auth_decision, None))
+
+                valid_items: list[tuple[Any, Any, Any, dict[str, Any], Any]] = [
+                    (p[0], p[1], p[2], p[3], p[4])
+                    for p in prepared
+                    if p[1] is not None and p[3] is not None and p[4] is not None and p[5] is None
+                ]
+                can_run_parallel = len(valid_items) > 1 and all(
+                    max(v_tool.risk_tier, v_auth.elevated_tier or 0) == 0
+                    and v_tool.name not in self_hitl_tools
+                    for _, v_tool, _, _, v_auth in valid_items
+                )
+
+                if can_run_parallel:
+                    for _, v_tool, _, _, _ in valid_items:
+                        await self._emit_status(
+                            device_id,
+                            effective_task_id,
+                            stage="tool_call",
+                            step=agent_session.steps,
+                            tool_name=v_tool.name,
+                        )
+                        if on_stage:
+                            await on_stage("tool_call", v_tool.name)
+
+                    async def _exec_t0(t: Any, vargs: Any) -> dict[str, Any]:
+                        res: dict[str, Any] = await t.run(
+                            vargs, ctx={"device_id": device_id, "session": session}
+                        )
+                        return res
+
+                    parallel_results = await asyncio.gather(
+                        *[_exec_t0(v_tool, v_args) for _, v_tool, v_args, _, _ in valid_items]
+                    )
+                    res_iter = iter(parallel_results)
+                    for tc, p_tool, _, _, _, err_payload in prepared:
+                        if err_payload is not None:
+                            messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": tc.id,
+                                    "content": json.dumps(err_payload, ensure_ascii=False),
+                                }
+                            )
+                            continue
+                        assert p_tool is not None
+                        tool_result_content = next(res_iter)
+                        if p_tool.returns_untrusted:
+                            agent_session.tainted = True
+                        await self._emit_status(
+                            device_id,
+                            effective_task_id,
+                            stage="tool_done",
+                            step=agent_session.steps,
+                            tool_name=p_tool.name,
+                        )
                         messages.append(
                             {
                                 "role": "tool",
                                 "tool_call_id": tc.id,
-                                "content": json.dumps(
-                                    auth_decision.as_tool_error(),
-                                    ensure_ascii=False,
-                                ),
+                                "content": json.dumps(tool_result_content, ensure_ascii=False),
                             }
                         )
-                        continue
+                else:
+                    for tc, p_tool, p_vargs, p_args, p_auth, err_payload in prepared:
+                        if err_payload is not None:
+                            messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": tc.id,
+                                    "content": json.dumps(err_payload, ensure_ascii=False),
+                                }
+                            )
+                            continue
 
-                    agent_session.tool_calls_count += 1
-                    await self._emit_status(
-                        device_id,
-                        effective_task_id,
-                        stage="tool_call",
-                        step=agent_session.steps,
-                        tool_name=tool.name,
-                    )
-                    if on_stage:
-                        await on_stage("tool_call", tool.name)
-
-                    effective_tier = max(tool.risk_tier, auth_decision.elevated_tier or 0)
-                    # الأدوات التي تبني بطاقة HITL الخاصة بها (مع فحص AppPolicy واشتقاق المستلم R-02)
-                    self_hitl_tools = {
-                        "propose_reply",
-                        "schedule_message",
-                        "gmail_send",
-                        "calendar_create",
-                        "email_send",
-                        "whatsapp_send_message",
-                        "browser_send_message",
-                        "linkedin_apply_assist",
-                    }
-                    if tool.name in self_hitl_tools:
-                        tool_result_content = await tool.run(
-                            validated_args,
-                            ctx={
-                                "device_id": device_id,
-                                "session": session,
-                                "tainted": agent_session.tainted,
-                                "conversation_id": conv_id,
-                            },
+                        assert p_tool is not None and p_args is not None and p_auth is not None
+                        await self._emit_status(
+                            device_id,
+                            effective_task_id,
+                            stage="tool_call",
+                            step=agent_session.steps,
+                            tool_name=p_tool.name,
                         )
-                        if tool.name == "propose_reply" and tool_result_content.get("action_id"):
-                            agent_session.reply_proposals_count += 1
-                    elif effective_tier >= 2:
-                        action = await hitl_engine.create_action(
-                            session=session,
-                            device_id=device_id,
-                            tool=tool,
-                            args_dict=args_data,
-                            session_tainted=agent_session.tainted,
-                            extra_warnings=(
-                                [auth_decision.warning] if auth_decision.warning else None
-                            ),
-                            risk_tier_override=effective_tier,
-                            conversation_id=conv_id,
+                        if on_stage:
+                            await on_stage("tool_call", p_tool.name)
+
+                        effective_tier = max(p_tool.risk_tier, p_auth.elevated_tier or 0)
+                        if p_tool.name in self_hitl_tools:
+                            tool_result_content = await p_tool.run(
+                                p_vargs,
+                                ctx={
+                                    "device_id": device_id,
+                                    "session": session,
+                                    "tainted": agent_session.tainted,
+                                    "conversation_id": conv_id,
+                                    "elevated_tier": effective_tier,
+                                },
+                            )
+                            if p_tool.name == "propose_reply" and tool_result_content.get(
+                                "action_id"
+                            ):
+                                agent_session.reply_proposals_count += 1
+                        elif effective_tier >= 2:
+                            action = await hitl_engine.create_action(
+                                session=session,
+                                device_id=device_id,
+                                tool=p_tool,
+                                args_dict=p_args,
+                                session_tainted=agent_session.tainted,
+                                extra_warnings=([p_auth.warning] if p_auth.warning else None),
+                                risk_tier_override=effective_tier,
+                                conversation_id=conv_id,
+                            )
+                            if p_tool.name in ("mock_t2", "propose_reply"):
+                                agent_session.reply_proposals_count += 1
+
+                            tool_result_content = {
+                                "status": "pending_user_approval",
+                                "action_id": action.id,
+                                "notice": "تم تجهيز بطاقة الموافقة وإرسالها للمستخدم للاعتماد.",
+                            }
+                        else:
+                            tool_result_content = await p_tool.run(
+                                p_vargs,
+                                ctx={"device_id": device_id, "session": session},
+                            )
+
+                        if p_tool.returns_untrusted:
+                            agent_session.tainted = True
+
+                        await self._emit_status(
+                            device_id,
+                            effective_task_id,
+                            stage="tool_done",
+                            step=agent_session.steps,
+                            tool_name=p_tool.name,
                         )
-                        if tool.name in ("mock_t2", "propose_reply"):
-                            agent_session.reply_proposals_count += 1
 
-                        tool_result_content = {
-                            "status": "pending_user_approval",
-                            "action_id": action.id,
-                            "notice": "تم تجهيز بطاقة الموافقة وإرسالها للمستخدم للاعتماد.",
-                        }
-                    else:
-                        tool_result_content = await tool.run(
-                            validated_args,
-                            ctx={"device_id": device_id, "session": session},
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.id,
+                                "content": json.dumps(tool_result_content, ensure_ascii=False),
+                            }
                         )
-
-                    if tool.returns_untrusted:
-                        agent_session.tainted = True
-
-                    await self._emit_status(
-                        device_id,
-                        effective_task_id,
-                        stage="tool_done",
-                        step=agent_session.steps,
-                        tool_name=tool.name,
-                    )
-
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.id,
-                            "content": json.dumps(tool_result_content, ensure_ascii=False),
-                        }
-                    )
             else:
                 final_text = resp.text.strip()
                 msg_id = f"msg_{uuid.uuid4().hex[:16]}"

@@ -1,49 +1,78 @@
 {
   "$schema": "https://sanad.local/schemas/design-tokens.v1.json",
   "meta": {
-    "name": "Sanad Obsidian Minimalist Design System",
-    "version": "2.1.0",
+    "name": "Sanad Zen Inspired Design System",
+    "tweakcnId": "cmlm03etv000204lh15608kec",
+    "version": "4.1.0",
     "direction": "rtl",
-    "defaultMode": "dark"
+    "defaultMode": "dark",
+    "modes": ["system", "dark", "light"]
   },
   "color": {
+    "light": {
+      "sidebar": "#E3DDCF",
+      "background": "#E9E4D8",
+      "card": "#F4EFE4",
+      "secondary": "#D8D2C4",
+      "muted": "#CFC8B8",
+      "accent": "#E6E4D7",
+      "foreground": "#1E1E1E",
+      "mutedForeground": "#5E5A52",
+      "border": "#D2CBBB",
+      "primary": "#2E2E2E",
+      "primaryForeground": "#E6E4D7",
+      "destructive": "#DC2626",
+      "success": "#2D7A56",
+      "successBg": "rgba(45, 122, 86, 0.11)",
+      "warning": "#A86A14",
+      "warningBg": "rgba(168, 106, 20, 0.12)",
+      "info": "#2C6A99",
+      "infoBg": "rgba(44, 106, 153, 0.11)",
+      "danger": "#DC2626",
+      "dangerBg": "rgba(220, 38, 38, 0.10)"
+    },
     "dark": {
-      "bg": "#0D0D0F",
-      "sidebar": "#111114",
-      "canvas": "#17171B",
-      "surface": "#1E1E23",
-      "surfaceHover": "#26262C",
-      "pillActive": "#2A2A31",
-      "textPrimary": "#F4F4F6",
-      "textSecondary": "#8E8E95",
-      "textMuted": "#5E5E66",
-      "border": "#24242A",
-      "borderStrong": "#32323A",
-      "accent": "#F4F4F6",
-      "accentOn": "#0D0D0F",
-      "success": "#34D399",
-      "successBg": "rgba(52, 211, 153, 0.10)",
-      "warning": "#FBBF24",
-      "warningBg": "rgba(251, 191, 36, 0.10)",
-      "danger": "#F87171",
-      "dangerBg": "rgba(248, 113, 113, 0.10)"
+      "sidebar": "#101010",
+      "background": "#141414",
+      "card": "#1C1C1C",
+      "secondary": "#222222",
+      "muted": "#2A2A2A",
+      "accent": "#363636",
+      "foreground": "#E8E3DA",
+      "mutedForeground": "#8E8A83",
+      "border": "#2C2C2C",
+      "primary": "#D1CFC0",
+      "primaryForeground": "#363636",
+      "destructive": "#EF4444",
+      "success": "#63BA8D",
+      "successBg": "rgba(99, 186, 141, 0.13)",
+      "warning": "#DCAA5C",
+      "warningBg": "rgba(220, 170, 92, 0.14)",
+      "info": "#6DA8D6",
+      "infoBg": "rgba(109, 168, 214, 0.13)",
+      "danger": "#EF4444",
+      "dangerBg": "rgba(239, 68, 68, 0.13)"
     }
   },
   "typography": {
-    "fontFamilyArabic": "'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif",
-    "fontFamilyMono": "'IBM Plex Mono', ui-monospace, monospace",
+    "fontFamilyArabicDefault": "'IBM Plex Sans Arabic', 'Inter', system-ui, sans-serif",
+    "fontFamilyArabicAlt": "'Cairo', 'Inter', system-ui, sans-serif",
+    "fontFamilyLatin": "'Inter', system-ui, sans-serif",
+    "fontFamilyMono": "'JetBrains Mono', monospace",
+    "fontFamilySerif": "'Playfair Display', serif",
+    "arabicLetterSpacing": "0",
     "baseSizePx": 15,
-    "lineHeight": 1.7
+    "lineHeight": 1.75
   },
   "layout": {
-    "sidebarWidthPx": 256,
-    "readingColumnMaxPx": 740,
+    "sidebarWidthPx": 260,
+    "readingColumnMaxPx": 760,
     "radius": {
-      "canvas": 22,
-      "card": 18,
-      "input": 14,
-      "row": 12,
-      "pill": 9999
+      "sm": 4,
+      "md": 6,
+      "base": 8,
+      "lg": 12,
+      "xl": 16
     }
   }
 }

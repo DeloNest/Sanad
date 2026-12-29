@@ -77,7 +77,7 @@ TOOL_CATEGORIES: dict[str, tuple[str, ...]] = {
     "reply": ("propose_reply", "whatsapp_send_message"),
     "briefing": ("get_daily_briefing",),
     "reminders": ("schedule_reminder", "schedule_routine", "schedule_message", "todo_create"),
-    "documents": ("read_document", "generate_document"),
+    "documents": ("read_document", "generate_document", "search_knowledge"),
     "calendar": ("calendar_list", "calendar_create"),
     "email": (
         "email_list_recent",
@@ -85,7 +85,8 @@ TOOL_CATEGORIES: dict[str, tuple[str, ...]] = {
         "email_read",
         "email_send",
     ),
-    "memory": ("remember", "search_memory", "propose_skill"),
+    "memory": ("remember", "search_memory", "propose_skill", "search_knowledge"),
+    "mcp": ("mcp_list_tools", "mcp_invoke_tool"),
     "browser": (
         "browser_open",
         "browser_read",
@@ -291,6 +292,21 @@ def _build_lazy_factories() -> dict[str, Callable[[], BaseTool]]:
 
         return ProposeSkillTool()
 
+    def _search_knowledge() -> BaseTool:
+        from app.tools.knowledge import SearchKnowledgeTool
+
+        return SearchKnowledgeTool()
+
+    def _mcp_list_tools() -> BaseTool:
+        from app.tools.mcp_tools import McpListToolsTool
+
+        return McpListToolsTool()
+
+    def _mcp_invoke_tool() -> BaseTool:
+        from app.tools.mcp_tools import McpInvokeTool
+
+        return McpInvokeTool()
+
     return {
         "search_inbox": _inbox_search,
         "get_recent_messages": _inbox_recent,
@@ -329,6 +345,9 @@ def _build_lazy_factories() -> dict[str, Callable[[], BaseTool]]:
         "whatsapp_send_message": _wa_send_msg,
         "schedule_routine": _sched_routine,
         "propose_skill": _propose_skill,
+        "search_knowledge": _search_knowledge,
+        "mcp_list_tools": _mcp_list_tools,
+        "mcp_invoke_tool": _mcp_invoke_tool,
     }
 
 

@@ -38,8 +38,8 @@
 
 1. نزّل وثبّت حزمة `.deb` من [صفحة الإصدارات](https://github.com/DeloNest/Sanad/releases/latest):
    ```bash
-   curl -LO https://github.com/DeloNest/Sanad/releases/latest/download/sanad_2.2.0_all.deb
-   sudo dpkg -i sanad_2.2.0_all.deb
+   curl -LO https://github.com/DeloNest/Sanad/releases/latest/download/sanad_5.0.0_all.deb
+   sudo dpkg -i sanad_5.0.0_all.deb
    ```
    تنشئ الحزمة مستخدم الخدمة `sanad`، وتعدّ البيئة `/opt/sanad/.venv`، وتولّد مفاتيح التشفير في `/opt/sanad/.env`، وتبدأ `sanad.service`.
 2. افتح `http://<server-ip>:8000` في المتصفح لإكمال معالج الإعداد.
@@ -57,7 +57,6 @@
    mkdir sanad && cd sanad
    cat <<EOF > .env
    ENC_KEY=$(openssl rand -hex 32)
-   JWT_SECRET=$(openssl rand -hex 32)
    PEPPER=$(openssl rand -hex 32)
    SANAD_PORT=8000
    EOF
@@ -86,25 +85,30 @@
 ### 6. العميل — واجهة الويب
 عند تفعيل **Web Client Sharing** في إعدادات الخادم، افتح عنوان الخادم المحلي (`http://<host-ip>:8000`) أو نطاق HTTPS / Cloudflare Tunnel من أي متصفح وسجّل الدخول بحساب المدير أو Passkey.
 
-## القدرات الأساسية
+## القدرات الأساسية (v5.0.0)
 
-- **الموافقات البشرية (Human-in-the-Loop):** تتطلب الإجراءات الخارجية موافقة صريحة مرتبطة بالمستلم وبصمة SHA-256 للمحتوى مع تنقيح تلقائي للبيانات الحساسة.
-- **دعم عدة مزودي نماذج:** يدعم DeepSeek وClaude وOpenAI وGemini وOpenRouter وGroq وOllama المحلي، مع جلب النماذج المتاحة وتتبع الاستهلاك اليومي.
-- **التكاملات:** ربط الخدمات الخارجية مع تخزين مشفّر لبيانات الاعتماد بمعيار AES-256-GCM.
-- **متصفح معزول:** ملف Playwright Chromium مستقل مع قائمة نطاقات مسموح بها وحماية SSRF وعرض مباشر وإمكانية التدخل اليدوي لتسجيل الدخول أو التحقق.
-- **ذاكرة دائمة وجدولة:** استعراض وتعديل وحذف التفضيلات وجدولة المهام باللغة الطبيعية.
-- **التحكم والأمان:** إدارة حساب المدير، تسجيل الدخول بـ Passkey (WebAuthn)، إقران الأجهزة بـ QR، إلغاء فوري للأجهزة، زر إيقاف طارئ، وسجلات تدقيق متسلسلة بالهاش.
+- **موافقات تيليجرام ثنائية الاتجاه ومنظومة التقييم الآلي:** استلم بطاقات اعتماد المستوى الثاني مباشرة في تيليجرام مع أزرار اعتماد/رفض فورية (مربوطة بهوية المالك وتجزئة المحتوى، بينما يبقى المستوى الثالث بالبصمة داخل التطبيق)، بالإضافة إلى حزمة التقييم الآلي (`make eval` -> `server/eval/run_eval.py`) ووِيدجت الشاشة الرئيسية لأندرويد مع اختبارات JUnit.
+
+- **عميل MCP الآمن (Model Context Protocol):** ربط خوادم MCP (HTTP/SSE أو Stdio محلي) مثل Notion وGitHub وObsidian وHome Assistant مع تصنيف تلقائي للخطورة — القراءة فقط (Tier 1) تُعزل بـ `<untrusted>`، بينما التعديل/الحذف (Tier 2/3) يمر إجبارياً عبر بطاقة موافقتك (HITL).
+- **قاعدة المعرفة الهجينة (Hybrid RAG):** فهرسة تلقائية لملفات PDF وOffice والملاحظات داخل SQLite (`knowledge_chunks` + `knowledge_fts` + متجهات دلالية مدمجة عبر RRF) مع مساحات عمل والاستشهاد بالمصدر.
+- **الرؤية والتنفيذ المتوازي والبحث متعدد المحركات:** تحليل الصور المرفقة (Vision)، تشغيل أدوات القراءة المستقلة (Tier 0) بالتوازي عبر `asyncio.gather`، وبحث ويب عبر **SearXNG** ذاتي الاستضافة أو Tavily أو Brave أو DuckDuckGo احتياطياً.
+- **الموافقات البشرية (Human-in-the-Loop):** تتطلب الإجراءات الخارجية (الردود، إرسال البريد، رسائل واتساب، دعوات التقويم للمدعوين، أدوات MCP المعدّلة) موافقة صريحة مرتبطة بالمستلم وبصمة SHA-256 للمحتوى مع تنقيح DLP وقفل SQLite ذري ودعم البصمة للمستوى الثالث.
+- **دعم أكثر من 22 مزود نماذج ووكلاء CLI:** يدعم DeepSeek وClaude (مع Prompt Caching) وOpenAI وGemini وOpenRouter وGroq وxAI وQwen، والبوابات المحلية (OmniRoute، Ollama، LM Studio، LiteLLM، vLLM)، ووكلاء CLI المحليين (`claude`، `opencode`، `gemini`، `codex`) مع توجيه ذكي للأدوات وتتبع الاستهلاك.
+- **قنوات المراسلة والإنتاجية:** جسر واتساب المباشر المدمج (`bridge/whatsapp` عبر Baileys v7 + Cloud API الرسمي)، Telegram Business Bot، ربط Google وMicrosoft الرسمي عبر OAuth2، وحسابات IMAP/SMTP المتعددة.
+- **متصفح معزول وتدخل بشري:** ملف Playwright Chromium مستقل مع قائمة نطاقات مسموحة وحماية SSRF غير متزامنة وعرض مباشر وبطاقات تسجيل دخول داخل المحادثة.
+- **ثيم Zen Inspired موحد وتجربة متقدمة:** وضع داكن / فاتح / تلقائي بخط `IBM Plex Sans Arabic` أو `Cairo` على الويب PWA (مع `Ctrl+K` ومعاينة جانبية وTTS)، سطح مكتب ويندوز، وتطبيق أندرويد (Share Target لنصوص/صور/PDF وTTS مدمج وPasskey/WebAuthn وتذاكر WebSocket أحادية الاستخدام).
 
 ## بنية المستودع
 
 ```text
-├── server/       # نواة الخادم (FastAPI، طابور المهام، الموافقات، الأمان، التكاملات)
-├── web/          # معالج الإعداد وواجهة الويب (React، TypeScript، Vite)
-├── android/      # تطبيق أندرويد (Kotlin، Jetpack Compose، Obtainium)
+├── server/       # نواة الخادم (FastAPI، طابور المهام، الموافقات، الأمان، التكاملات، PDF/Office)
+├── web/          # معالج الإعداد وواجهة الويب PWA (React، TypeScript، Vite، Tailwind v4، shadcn/ui)
+├── android/      # تطبيق أندرويد (Kotlin، Jetpack Compose Material 3، Share Target، Obtainium)
+├── bridge/       # جسر واتساب المباشر الخفيف (Node.js، Baileys v7)
 ├── installers/   # مثبّتات ويندوز (.exe / Inno Setup) وحزمة لينكس .deb
 ├── deploy/       # إعدادات Docker Compose وسكربت التحديث
 ├── scripts/      # النسخ الاحتياطي والاستعادة والتحديث الآمن مع التراجع التلقائي
-└── shared/       # الرموز والمخططات المشتركة
+└── shared/       # رموز تصميم Zen Inspired والمخططات المشتركة
 ```
 
 ## الترخيص

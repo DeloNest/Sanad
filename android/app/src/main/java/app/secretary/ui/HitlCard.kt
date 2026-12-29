@@ -1,5 +1,6 @@
 package app.secretary.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -15,9 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.secretary.core.network.ServerWsEvent
-import app.secretary.ui.theme.StatusCritical
-import app.secretary.ui.theme.StatusSuccess
-import app.secretary.ui.theme.StatusWarning
+import app.secretary.ui.theme.LocalSanadSemanticColors
 
 /**
  * بطاقة اعتماد وتأكيد الإجراءات الحساسة (Human-In-The-Loop Approval Card - Section 11.2).
@@ -34,21 +33,23 @@ fun HitlCard(
 ) {
     val preview = actionRequest.preview
     val isT3 = actionRequest.riskTier == 3
+    val semantics = LocalSanadSemanticColors.current
     var isEditing by remember { mutableStateOf(false) }
     var editedDraft by remember(actionRequest.actionId) { mutableStateOf(preview.draftText) }
 
     val statusText = currentStatus ?: "PENDING_APPROVAL"
     val isPending = statusText == "PENDING_APPROVAL"
+    val tierAccent = if (isT3) semantics.critical else semantics.warning
 
-    ElevatedCard(
+    OutlinedCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.elevatedCardColors(
+        border = BorderStroke(1.dp, if (isPending) tierAccent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.outlinedCardColors(
             containerColor = MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
+        )
     ) {
         Column(
             modifier = Modifier
@@ -70,13 +71,14 @@ fun HitlCard(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val badgeColor = if (isT3) StatusCritical else StatusWarning
+                    val badgeColor = if (isT3) semantics.critical else semantics.warning
+                    val badgeBg = if (isT3) semantics.criticalContainer else semantics.warningContainer
                     val tierLabel = if (isT3) "مستوى 3 (بصمة)" else "مستوى 2 (تأكيد)"
                     val tierIcon = if (isT3) Icons.Default.Fingerprint else Icons.Default.Security
 
                     Surface(
                         shape = MaterialTheme.shapes.extraSmall,
-                        color = badgeColor.copy(alpha = 0.12f)
+                        color = badgeBg
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -101,13 +103,18 @@ fun HitlCard(
                     if (!isPending) {
                         Spacer(modifier = Modifier.width(6.dp))
                         val statusColor = when (statusText) {
-                            "EXECUTED", "APPROVED" -> StatusSuccess
-                            "REJECTED", "CANCELLED", "FAILED" -> StatusCritical
+                            "EXECUTED", "APPROVED" -> semantics.success
+                            "REJECTED", "CANCELLED", "FAILED" -> semantics.critical
                             else -> MaterialTheme.colorScheme.outline
+                        }
+                        val statusBg = when (statusText) {
+                            "EXECUTED", "APPROVED" -> semantics.successContainer
+                            "REJECTED", "CANCELLED", "FAILED" -> semantics.criticalContainer
+                            else -> MaterialTheme.colorScheme.surfaceVariant
                         }
                         Surface(
                             shape = MaterialTheme.shapes.extraSmall,
-                            color = statusColor.copy(alpha = 0.12f)
+                            color = statusBg
                         ) {
                             Text(
                                 text = when (statusText) {
@@ -228,14 +235,12 @@ fun HitlCard(
             // 5. نتيجة التنفيذ أو سبب الفشل (لا فشل صامت)
             if (!isPending && !statusDetail.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
-                val detailColor = if (statusText == "FAILED" || statusText == "REJECTED") {
-                    StatusCritical
-                } else {
-                    StatusSuccess
-                }
+                val isErr = statusText == "FAILED" || statusText == "REJECTED"
+                val detailColor = if (isErr) semantics.critical else semantics.success
+                val detailBg = if (isErr) semantics.criticalContainer else semantics.successContainer
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = detailColor.copy(alpha = 0.10f),
+                    color = detailBg,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -278,7 +283,7 @@ fun HitlCard(
                             },
                             shape = MaterialTheme.shapes.small,
                             colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = StatusCritical
+                                contentColor = semantics.critical
                             )
                         ) {
                             Icon(

@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
@@ -67,7 +69,9 @@ import app.secretary.ui.ConversationsDrawerSection
 import app.secretary.ui.HostAdminScreen
 import app.secretary.ui.PoliciesScreen
 import app.secretary.ui.SettingsScreen
+import app.secretary.ui.theme.SanadFontChoice
 import app.secretary.ui.theme.SanadTheme
+import app.secretary.ui.theme.SanadThemeMode
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -87,6 +91,8 @@ class MainActivity : FragmentActivity() {
     private var isNotificationAccessGranted by mutableStateOf(false)
     private var isPairingBusy by mutableStateOf(false)
     private var pairingErrorMsg by mutableStateOf<String?>(null)
+    private var pendingSharedText by mutableStateOf<String?>(null)
+    private var pendingSharedUri by mutableStateOf<Uri?>(null)
 
     private val permissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -111,6 +117,7 @@ class MainActivity : FragmentActivity() {
                 connectWithSavedSession()
             }
         }
+        handleIncomingShareIntent(intent)
 
         setContent {
             var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
@@ -126,10 +133,23 @@ class MainActivity : FragmentActivity() {
             }
 
             val themePrefs = remember { getSharedPreferences("sanad_theme_prefs", MODE_PRIVATE) }
-            var isDarkTheme by remember { mutableStateOf(themePrefs.getBoolean("dark_theme", true)) }
+            var themeMode by remember {
+                val saved = themePrefs.getString("theme_mode", null)
+                val initial = if (saved != null) {
+                    SanadThemeMode.fromPref(saved)
+                } else if (themePrefs.getBoolean("dark_theme", true)) {
+                    SanadThemeMode.DARK
+                } else {
+                    SanadThemeMode.LIGHT
+                }
+                mutableStateOf(initial)
+            }
+            var fontChoice by remember {
+                mutableStateOf(SanadFontChoice.fromPref(themePrefs.getString("font_choice", null)))
+            }
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                SanadTheme(darkTheme = isDarkTheme) {
+                SanadTheme(themeMode = themeMode, fontChoice = fontChoice) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
@@ -318,7 +338,11 @@ class MainActivity : FragmentActivity() {
                                             onOpenDrawer = { uiScope.launch { drawerState.open() } },
                                             onNewChat = { openConversation(null) },
                                             isNotificationAccessGranted = isNotificationAccessGranted,
-                                            onOpenNotificationSettings = { openNotificationSettingsSafely() }
+                                            onOpenNotificationSettings = { openNotificationSettingsSafely() },
+                                            pendingSharedText = pendingSharedText,
+                                            onSharedTextConsumed = { pendingSharedText = null },
+                                            pendingSharedUri = pendingSharedUri,
+                                            onSharedUriConsumed = { pendingSharedUri = null }
                                         )
                                         1 -> PoliciesScreen(
                                             serverUrl = SessionManager.getServerUrl(this@MainActivity),
@@ -329,11 +353,28 @@ class MainActivity : FragmentActivity() {
                                             serverUrl = wsClient.serverUrl,
                                             connectionStatus = connStatus,
                                             isNotificationAccessGranted = isNotificationAccessGranted,
-                                            isDarkTheme = isDarkTheme,
+                                            isDarkTheme = themeMode != SanadThemeMode.LIGHT,
+                                            themeMode = themeMode,
+                                            fontChoice = fontChoice,
                                             onBack = { selectedTab = 0 },
                                             onToggleDarkTheme = { enabled ->
-                                                isDarkTheme = enabled
-                                                themePrefs.edit().putBoolean("dark_theme", enabled).apply()
+                                                val next = if (enabled) SanadThemeMode.DARK else SanadThemeMode.LIGHT
+                                                themeMode = next
+                                                themePrefs.edit()
+                                                    .putBoolean("dark_theme", enabled)
+                                                    .putString("theme_mode", next.prefValue)
+                                                    .apply()
+                                            },
+                                            onSelectThemeMode = { next ->
+                                                themeMode = next
+                                                themePrefs.edit()
+                                                    .putString("theme_mode", next.prefValue)
+                                                    .putBoolean("dark_theme", next != SanadThemeMode.LIGHT)
+                                                    .apply()
+                                            },
+                                            onSelectFontChoice = { next ->
+                                                fontChoice = next
+                                                themePrefs.edit().putString("font_choice", next.prefValue).apply()
                                             },
                                             onOpenNotificationSettings = { openNotificationSettingsSafely() },
                                             onSyncAll = { performFullSync() },
@@ -469,6 +510,38 @@ class MainActivity : FragmentActivity() {
                 permissionsLauncher.launch(needed.toTypedArray())
             }
         } catch (_: Throwable) {}
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
+    }
+
+    private fun handleIncomingShareIntent(intent: Intent?) {
+        val widgetAction = intent?.getStringExtra(app.secretary.widget.SanadQuickWidgetProvider.EXTRA_WIDGET_ACTION)
+        if (widgetAction == app.secretary.widget.SanadQuickWidgetProvider.ACTION_BRIEFING) {
+            pendingSharedText = "عطني إيجاز اليوم المختصر: الرسائل، البريد، والمواعيد"
+            return
+        }
+        if (intent?.action != Intent.ACTION_SEND) return
+        val mime = intent.type.orEmpty()
+        if (mime.startsWith("text/")) {
+            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            if (!shared.isNullOrBlank()) {
+                pendingSharedText = shared
+            }
+        } else {
+            val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            if (uri != null) {
+                pendingSharedUri = uri
+            }
+        }
     }
 
     private fun connectWithSavedSession() {

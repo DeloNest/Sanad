@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect, status
 from sqlalchemy import select, update
 
+from app.core.auth.ws_tickets import consume_ws_ticket
 from app.core.crypto import verify_jwt_access_token
 from app.core.safety.logging_filter import logger
 from app.core.ws.connection_manager import connection_manager
@@ -20,29 +21,49 @@ router = APIRouter(prefix="/v1", tags=["websocket"])
 @router.websocket("/ws")
 async def websocket_endpoint(
     websocket: WebSocket,
-    token: str = Query(..., description="رمز JWT الخاص بالجهاز المرتبط"),
+    ticket: str | None = Query(default=None, description="تذكرة اتصال أحادية الاستخدام (موصى بها)"),
+    token: str | None = Query(
+        default=None, description="رمز JWT الخاص بالجهاز المرتبط (توافق عكسي)"
+    ),
 ) -> None:
     """قناة الاتصال الثنائي المستمر بين التطبيق والخادم (Section 8.3)."""
-    # 1. المصادقة والتحقق من هوية الجهاز قبل قبول الاتصال
-    try:
-        claims = verify_jwt_access_token(token)
-        device_id = claims.get("device_id")
+    device_id: str | None = None
+
+    # 1. المصادقة عبر التذكرة أحادية الاستخدام أو JWT للتوافق العكسي
+    if ticket:
+        device_id = consume_ws_ticket(ticket)
         if not device_id:
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Missing device_id")
+            logger.warning("ws_ticket_rejected")
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION, reason="Invalid or expired ticket"
+            )
             return
-    except Exception as e:
-        logger.warning("ws_auth_rejected", error=str(e))
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token")
+    elif token:
+        try:
+            claims = verify_jwt_access_token(token)
+            device_id = claims.get("device_id") or claims.get("sub")
+            if not device_id:
+                await websocket.close(
+                    code=status.WS_1008_POLICY_VIOLATION, reason="Missing device_id"
+                )
+                return
+        except Exception as e:
+            logger.warning("ws_auth_rejected", error=str(e))
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token")
+            return
+    else:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Missing credentials")
         return
 
-    # 2. التحقق من أن الجهاز لم يُلغَ
-    async with async_session_factory() as session:
-        stmt = select(Device).where(Device.id == device_id)
-        res = await session.execute(stmt)
-        device = res.scalar_one_or_none()
-        if not device or device.revoked_at is not None:
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Device revoked")
-            return
+    # 2. التحقق من أن الجهاز لم يُلغَ (يُسمح لمالك الويب web_owner بالاتصال مباشرة)
+    if device_id != "web_owner":
+        async with async_session_factory() as session:
+            stmt = select(Device).where(Device.id == device_id)
+            res = await session.execute(stmt)
+            device = res.scalar_one_or_none()
+            if not device or device.revoked_at is not None:
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Device revoked")
+                return
 
     # 3. قبول الاتصال وتسجيله في مدير الاتصالات
     await connection_manager.connect(device_id, websocket)

@@ -3,13 +3,16 @@
 import base64
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.security import require_web_auth
 from app.core.audit import append_audit_log
+from app.core.auth.ws_tickets import issue_ws_ticket
 from app.core.crypto import (
     generate_secure_token,
     hash_with_pepper,
@@ -184,3 +187,12 @@ async def refresh_tokens(
         refresh_token=new_refresh_raw,
         expires_in=expires_in,
     )
+
+
+@router.post("/ws-ticket", status_code=status.HTTP_200_OK)
+async def create_ws_ticket(
+    actor: str = Depends(require_web_auth),
+) -> dict[str, Any]:
+    """إصدار تذكرة WebSocket أحادية الاستخدام (30 ثانية) لتجنب تمرير JWT في عناوين URL."""
+    ticket, expires_in = issue_ws_ticket(actor)
+    return {"ticket": ticket, "expires_in": expires_in}

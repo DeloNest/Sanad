@@ -5,6 +5,8 @@ import { CheckCircle2, ExternalLink, LogIn, Mail, MessageSquare, Unlink, X } fro
 import { apiFetch } from './api';
 import EmailHub from './EmailHub';
 import MessagingChannelsHub from './MessagingChannelsHub';
+import { McpServersPanel } from './components/McpServersPanel';
+import { SearchEnginesCard } from './components/SearchEnginesCard';
 import { InlineMiniBrowserCard } from './MessageContent';
 
 interface ServiceItem {
@@ -89,7 +91,7 @@ function ServiceLogo({ id, size = 26 }: { id: string; size?: number }) {
 }
 
 export default function ServicesHub({ onNotify, onAskSanad }: Props) {
-  const [subTab, setSubTab] = useState<'messaging' | 'email_direct' | 'services'>('messaging');
+  const [subTab, setSubTab] = useState<'messaging' | 'email_direct' | 'services' | 'mcp'>('messaging');
   const [services, setServices] = useState<ServiceItem[]>([]);
   const [oauthStatus, setOauthStatus] = useState<Record<string, { name: string; configured: boolean; connected: boolean; email: string; redirect_uri: string }>>({});
   const [showOauthConfig, setShowOauthConfig] = useState(false);
@@ -231,6 +233,14 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
           >
             خدمات الويب ({connectedCount})
           </button>
+          <button
+            type="button"
+            data-active={subTab === 'mcp'}
+            onClick={() => setSubTab('mcp')}
+            className="s-tab"
+          >
+            خوادم MCP
+          </button>
         </div>
       </div>
 
@@ -238,6 +248,15 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
         <MessagingChannelsHub onNotify={onNotify} onAskSanad={onAskSanad} />
       ) : subTab === 'email_direct' ? (
         <EmailHub onNotify={onNotify} onAskSanad={onAskSanad} />
+      ) : subTab === 'mcp' ? (
+        <div className="flex-1 overflow-y-auto">
+          <McpServersPanel onNotify={onNotify} />
+          <div className="px-6 md:px-8 pb-8">
+            <div className="max-w-4xl mx-auto">
+              <SearchEnginesCard onNotify={onNotify} />
+            </div>
+          </div>
+        </div>
       ) : (
         <div className="flex-1 overflow-y-auto px-6 md:px-8 py-4">
           <div className="max-w-4xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

@@ -319,9 +319,11 @@ async def update_web_models(
         save_models_config(new_config)
 
         from app.core.agent.loop import agent_runner
+        from app.core.audio.stt import stt_provider
 
         await agent_runner.llm.aclose()
         agent_runner.llm = LLMClient(config=new_config)
+        stt_provider.reload()
 
         await append_audit_log(
             session,
@@ -506,12 +508,43 @@ async def web_chat_stream(
 
     full_message = msg
     has_attachments = bool(req.attachments)
+    image_attachments: list[dict[str, str]] = []
     if req.attachments:
+        import base64 as _b64
+
+        from app.db.models import File as DbFile
+
         notes: list[str] = []
         for att in req.attachments:
             fname = str(att.get("filename", "ملف"))
             fid = str(att.get("file_id", ""))
             ftext = str(att.get("extracted_text", ""))
+            fmime = str(att.get("mime_type", ""))
+            lower_fname = fname.lower()
+            is_img = (
+                bool(att.get("is_image"))
+                or fmime.startswith("image/")
+                or lower_fname.endswith((".png", ".jpg", ".jpeg", ".webp"))
+            )
+            if is_img and fid and len(image_attachments) < 3:
+                try:
+                    async with async_session_factory() as fsess:
+                        frow = await fsess.get(DbFile, fid)
+                        if (
+                            frow
+                            and os.path.isfile(frow.path)
+                            and frow.size_bytes <= 4 * 1024 * 1024
+                        ):
+                            raw_bytes = Path(frow.path).read_bytes()
+                            img_mime = frow.mime if frow.mime.startswith("image/") else "image/png"
+                            image_attachments.append(
+                                {
+                                    "mime": img_mime,
+                                    "base64": _b64.b64encode(raw_bytes).decode("ascii"),
+                                }
+                            )
+                except Exception:  # noqa: BLE001
+                    pass
             if ftext:
                 notes.append(
                     f"[مستند مرفق: {fname} (ID: {fid})]\n{wrap_untrusted(ftext, source='attachment', ref=fid)}"
@@ -548,6 +581,7 @@ async def web_chat_stream(
                     user_message=full_message,
                     session=session,
                     has_attachments=has_attachments,
+                    image_attachments=image_attachments or None,
                     conversation_id=conv_id,
                     on_token=on_token,
                     on_stage=on_stage,

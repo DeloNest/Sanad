@@ -7,6 +7,7 @@
 - كل رد صادر يمر عبر محرك الموافقة البشرية (HITL) ولا يُرسل أبداً دون موافقة.
 """
 
+import contextlib
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -45,6 +46,7 @@ async def get_channels_config(session: AsyncSession) -> dict[str, Any]:
         "telegram_business": {
             "enabled": bool(tg_cfg.get("enabled", False)),
             "connection_id": tg_cfg.get("connection_id"),
+            "owner_chat_id": tg_cfg.get("owner_chat_id"),
             "notes": "ربط رسمي عبر BotFather Business Mode (محادثات خاصة فقط، نافذة رد 24 ساعة، بدون الحاجة لـ Telegram Premium).",
         },
         "whatsapp_web": {
@@ -140,7 +142,136 @@ async def handle_telegram_update(session: AsyncSession, update: dict[str, Any]) 
         await session.commit()
         return {"handled": "business_message", "event_id": ev.id}
 
+    # 3. معالجة أزرار الموافقة البشرية ثنائية الاتجاه (HITL Inline Callback)
+    if "callback_query" in update:
+        from app.core.hitl.engine import hitl_engine
+        from app.db.models import Action
+
+        cb = update["callback_query"]
+        cb_id = str(cb.get("id", ""))
+        cb_data = str(cb.get("data") or "")
+        if not cb_data.startswith("hitl:"):
+            return {"handled": "ignored_callback"}
+
+        parts = cb_data.split(":")
+        if len(parts) != 5:
+            return {"handled": "invalid_callback_data"}
+        _, decision, action_id, version_str, hash_prefix = parts
+        decision_upper = decision.upper()
+        if decision_upper not in ("APPROVE", "REJECT"):
+            return {"handled": "invalid_decision"}
+
+        tg_row = await session.scalar(select(Setting).where(Setting.key == TELEGRAM_CONFIG_KEY))
+        tg_cfg = json.loads(tg_row.value_json) if (tg_row and tg_row.value_json) else {}
+        owner_chat_id = str(tg_cfg.get("owner_chat_id") or "").strip()
+
+        cb_from_id = str((cb.get("from") or {}).get("id") or "").strip()
+        cb_chat_id = str(((cb.get("message") or {}).get("chat") or {}).get("id") or "").strip()
+        if not owner_chat_id or (cb_from_id != owner_chat_id and cb_chat_id != owner_chat_id):
+            return {"handled": "unauthorized_callback"}
+
+        action = await session.get(Action, action_id)
+        if not action:
+            return {"handled": "action_not_found"}
+
+        if not action.args_hash.startswith(hash_prefix):
+            return {"handled": "hash_mismatch"}
+
+        if action.risk_tier >= 3 and decision_upper == "APPROVE":
+            return {"handled": "tier3_requires_biometric_app", "action_id": action.id}
+
+        try:
+            updated = await hitl_engine.process_decision(
+                session=session,
+                device_id=f"telegram:{owner_chat_id}",
+                action_id=action.id,
+                version=int(version_str),
+                args_hash=action.args_hash,
+                decision=decision_upper,
+                biometric_ok=False,
+            )
+            await session.commit()
+            bot_token = await SecretVault.resolve_for_executor(session, "telegram_bot_token")
+            if bot_token and cb_id:
+                with contextlib.suppress(Exception):
+                    async with httpx.AsyncClient(timeout=6.0) as client:
+                        await client.post(
+                            f"https://api.telegram.org/bot{bot_token}/answerCallbackQuery",
+                            json={
+                                "callback_query_id": cb_id,
+                                "text": f"الحالة: {updated.status}",
+                            },
+                        )
+            return {
+                "handled": "hitl_callback",
+                "action_id": updated.id,
+                "decision": decision_upper,
+                "status": updated.status,
+            }
+        except ValueError as err:
+            return {"handled": "callback_rejected", "error": str(err)}
+
     return {"handled": "ignored"}
+
+
+async def send_telegram_hitl_card(
+    session: AsyncSession,
+    action: Any,
+    preview_data: dict[str, Any],
+) -> bool:
+    """إرسال بطاقة موافقة بشرية (HITL) تفاعلية عبر بوت تيليجرام للمالك الموثوق فقط."""
+    tg_row = await session.scalar(select(Setting).where(Setting.key == TELEGRAM_CONFIG_KEY))
+    if not tg_row or not tg_row.value_json:
+        return False
+    tg_cfg = json.loads(tg_row.value_json)
+    owner_chat_id = str(tg_cfg.get("owner_chat_id") or "").strip()
+    if not tg_cfg.get("enabled") or not owner_chat_id:
+        return False
+
+    bot_token = await SecretVault.resolve_for_executor(session, "telegram_bot_token")
+    if not bot_token:
+        return False
+
+    title = str(preview_data.get("title") or action.kind)
+    recipient = (preview_data.get("recipient") or {}).get("name") or ""
+    draft = str(preview_data.get("draft_text") or "")[:300]
+    tier_label = "مستوى 3 (يتطلب بصمة داخل التطبيق)" if action.risk_tier >= 3 else "مستوى 2 (تأكيد)"
+    lines = [f"طلب موافقة — سند\n{title}", f"الخطورة: {tier_label}"]
+    if recipient:
+        lines.append(f"المستلم: {recipient}")
+    if draft:
+        lines.append(f"\n{draft}")
+
+    body: dict[str, Any] = {
+        "chat_id": owner_chat_id,
+        "text": "\n".join(lines),
+    }
+    if action.risk_tier == 2:
+        hash_prefix = str(action.args_hash)[:12]
+        body["reply_markup"] = {
+            "inline_keyboard": [
+                [
+                    {
+                        "text": "اعتماد وتنفيذ",
+                        "callback_data": f"hitl:APPROVE:{action.id}:{action.version}:{hash_prefix}",
+                    },
+                    {
+                        "text": "رفض",
+                        "callback_data": f"hitl:REJECT:{action.id}:{action.version}:{hash_prefix}",
+                    },
+                ]
+            ]
+        }
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                f"https://api.telegram.org/bot{bot_token}/sendMessage",
+                json=body,
+            )
+            return resp.status_code == 200
+    except Exception:  # noqa: BLE001
+        return False
 
 
 async def send_telegram_business_reply(

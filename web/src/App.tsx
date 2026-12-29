@@ -18,15 +18,21 @@ import {
   Paperclip,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   SlidersHorizontal,
   Square,
   Sun,
   UserCog,
+  Volume2,
   WifiOff,
   X,
 } from 'lucide-react';
 import { apiFetch, loginPasskey } from './api';
+import { ArtifactDrawer, type ArtifactPayload } from './components/ArtifactDrawer';
+import { CommandPalette, type CommandItem } from './components/CommandPalette';
+import { KnowledgePanel } from './components/KnowledgePanel';
+import { useTheme } from './hooks/useTheme';
 import ConversationsPanel from './ConversationsPanel';
 import JobsHub from './JobsHub';
 import { MessageContent } from './MessageContent';
@@ -273,30 +279,57 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [hostOffline, setHostOffline] = useState(false);
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    try {
-      return localStorage.getItem('sanad_theme') === 'light' ? 'light' : 'dark';
-    } catch {
-      return 'dark';
-    }
-  });
+  const {
+    theme,
+    themePref,
+    setThemePref,
+    toggleTheme,
+    fontPref,
+    setFontPref,
+    densityPref,
+    setDensityPref,
+  } = useTheme();
+  const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [activeArtifact, setActiveArtifact] = useState<ArtifactPayload | null>(null);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [filesSubTab, setFilesSubTab] = useState<'files' | 'knowledge'>('files');
   const [toast, setToast] = useState('');
+
+  const toggleSpeak = useCallback((msgId: string, text: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    if (speakingMsgId === msgId) {
+      setSpeakingMsgId(null);
+      return;
+    }
+    const clean = text.replace(/[#*`_~>\[\]()]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const utter = new SpeechSynthesisUtterance(clean.slice(0, 1200));
+    utter.lang = /[\u0600-\u06FF]/.test(clean) ? 'ar-SA' : 'en-US';
+    utter.onend = () => setSpeakingMsgId(null);
+    utter.onerror = () => setSpeakingMsgId(null);
+    setSpeakingMsgId(msgId);
+    window.speechSynthesis.speak(utter);
+  }, [speakingMsgId]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
   const [isDesktopApp, setIsDesktopApp] = useState<boolean>(() => Boolean(window.pywebview?.api));
 
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => {
-      const next = prev === 'dark' ? 'light' : 'dark';
-      try {
-        localStorage.setItem('sanad_theme', next);
-      } catch {
-        /* ignore */
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdkOpen((open) => !open);
       }
-      document.documentElement.classList.toggle('dark', next === 'dark');
-      document.documentElement.setAttribute('data-theme', next);
-      const meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', next === 'dark' ? '#141414' : '#E9E4D8');
-      return next;
-    });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   useEffect(() => {
@@ -1049,6 +1082,24 @@ export function App() {
       </div>
 
       {/* Clean 5-Item Navigation */}
+      {(isMobileDrawer || !sidebarCollapsed) && (
+        <button
+          type="button"
+          onClick={() => {
+            setCmdkOpen(true);
+            setMobileMenuOpen(false);
+          }}
+          className="mb-2.5 w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-border/80 bg-card/70 text-[12.5px] text-muted-foreground hover:bg-secondary/70 hover:text-foreground transition-colors"
+        >
+          <span className="flex items-center gap-2">
+            <Search size={13.5} />
+            <span>أمر سريع...</span>
+          </span>
+          <kbd className="font-mono text-[10px] rounded border border-border bg-secondary px-1.5 py-0.5">
+            Ctrl+K
+          </kbd>
+        </button>
+      )}
       <nav className="space-y-1 w-full shrink-0" aria-label="التنقل الرئيسي">
         {filteredMainNav.map((item) => (
           <button
@@ -1254,9 +1305,13 @@ export function App() {
               </div>
 
               {usage && (
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="s-card p-4">
-                    <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>استهلاك اليوم</div>
+                    <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>طلبات اليوم</div>
+                    <div className="text-lg font-semibold mt-1 font-mono">{usage.today.calls.toLocaleString()}</div>
+                  </div>
+                  <div className="s-card p-4">
+                    <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>استهلاك الرموز</div>
                     <div className="text-lg font-semibold mt-1 font-mono">{(usage.today.tokens_in + usage.today.tokens_out).toLocaleString()}</div>
                   </div>
                   <div className="s-card p-4">
@@ -1264,8 +1319,10 @@ export function App() {
                     <div className="text-lg font-semibold mt-1 font-mono" dir="ltr">${usage.today.cost_usd.toFixed(4)}</div>
                   </div>
                   <div className="s-card p-4">
-                    <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>الموافقات المعلقة</div>
-                    <div className="text-lg font-semibold mt-1 font-mono">{pendingApprovals.length}</div>
+                    <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>موافقات معلّقة / منفّذة</div>
+                    <div className="text-lg font-semibold mt-1 font-mono">
+                      {pendingApprovals.length} / {approvals.filter((a) => a.status === 'EXECUTED').length}
+                    </div>
                   </div>
                 </div>
               )}
@@ -1406,24 +1463,47 @@ export function App() {
                           onResumePrompt={(p) => sendChat(p)}
                           onNotify={notify}
                         />
-                        {(m.tokensIn || m.tokensOut || m.latencyMs) && (
-                          <div
-                            className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-mono"
-                            style={{ color: 'var(--s-muted)' }}
-                            dir="ltr"
+                        <div
+                          className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-mono"
+                          style={{ color: 'var(--s-muted)' }}
+                          dir="ltr"
+                        >
+                          {m.model && <span>{m.model}</span>}
+                          {(m.tokensIn || m.tokensOut) ? (
+                            <span>· {((m.tokensIn || 0) + (m.tokensOut || 0)).toLocaleString()} tok</span>
+                          ) : null}
+                          {typeof m.costEst === 'number' && m.costEst > 0 && (
+                            <span>· ${m.costEst.toFixed(4)}</span>
+                          )}
+                          {typeof m.latencyMs === 'number' && m.latencyMs > 0 && (
+                            <span>· {(m.latencyMs / 1000).toFixed(1)}s</span>
+                          )}
+                          <button
+                            type="button"
+                            dir="rtl"
+                            onClick={() => toggleSpeak(m.id, m.content)}
+                            className="ms-auto inline-flex items-center gap-1 rounded border border-border/80 bg-secondary/60 px-2 py-0.5 font-sans text-[11px] text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
                           >
-                            {m.model && <span>{m.model}</span>}
-                            {(m.tokensIn || m.tokensOut) ? (
-                              <span>· {((m.tokensIn || 0) + (m.tokensOut || 0)).toLocaleString()} tok</span>
-                            ) : null}
-                            {typeof m.costEst === 'number' && m.costEst > 0 && (
-                              <span>· ${m.costEst.toFixed(4)}</span>
-                            )}
-                            {typeof m.latencyMs === 'number' && m.latencyMs > 0 && (
-                              <span>· {(m.latencyMs / 1000).toFixed(1)}s</span>
-                            )}
-                          </div>
-                        )}
+                            {speakingMsgId === m.id ? <Square className="size-2.5" /> : <Volume2 className="size-3" />}
+                            <span>{speakingMsgId === m.id ? 'إيقاف' : 'استماع'}</span>
+                          </button>
+                          {m.content.length >= 280 && (
+                            <button
+                              type="button"
+                              dir="rtl"
+                              onClick={() =>
+                                setActiveArtifact({
+                                  title: 'معاينة الرد',
+                                  content: m.content,
+                                  kind: 'markdown',
+                                })
+                              }
+                              className="rounded border border-border/80 bg-secondary/60 px-2 py-0.5 font-sans text-[11px] text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+                            >
+                              معاينة جانبية
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )
                   )
@@ -1447,7 +1527,11 @@ export function App() {
                   return (
                     <div className="space-y-3 pt-2">
                       {scopedApprovals.slice(0, 3).map((a) => (
-                        <div key={a.id} className="s-card p-4 space-y-3" style={{ borderColor: 'var(--s-border-strong)' }}>
+                        <div
+                          key={a.id}
+                          className={`s-card p-4 space-y-3 ${a.risk_tier >= 3 ? 's-approval-t3' : 's-approval-t2'}`}
+                          style={{ borderColor: 'var(--s-border-strong)' }}
+                        >
                           <div className="flex items-start justify-between gap-2">
                             <div>
                               <div className="text-sm font-semibold">{a.preview?.title || a.kind}</div>
@@ -1457,7 +1541,15 @@ export function App() {
                                 </div>
                               )}
                             </div>
-                            <Badge variant="outline">بانتظار اعتمادك</Badge>
+                            <Badge
+                              variant="outline"
+                              style={{
+                                color: a.risk_tier >= 3 ? 'var(--s-danger)' : 'var(--s-warning)',
+                                borderColor: a.risk_tier >= 3 ? 'var(--s-danger)' : 'var(--s-warning)',
+                              }}
+                            >
+                              {a.risk_tier >= 3 ? 'مستوى 3 · بصمة' : 'مستوى 2 · اعتماد'}
+                            </Badge>
                           </div>
                           <textarea
                             rows={3}
@@ -1600,26 +1692,50 @@ export function App() {
           />
         )}
 
-        {/* FILES */}
+        {/* FILES & HYBRID KNOWLEDGE RAG */}
         {section === 'files' && (
-          <div className="flex-1 overflow-y-auto p-8">
+          <div className="flex-1 overflow-y-auto p-6 md:p-8">
             <div className="max-w-3xl mx-auto space-y-6">
-              <h1 className="text-2xl font-semibold">الملفات</h1>
-              <div className="s-card p-4 space-y-1">
-                {files.length === 0 ? (
-                  <p className="text-sm p-3" style={{ color: 'var(--s-muted)' }}>لا توجد ملفات محفوظة حالياً.</p>
-                ) : (
-                  files.map((f) => (
-                    <div key={f.id} className="s-row px-4 py-3 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium truncate">{f.filename}</div>
-                        <div className="text-xs" style={{ color: 'var(--s-muted)' }}>{f.mime} · {formatBytes(f.size_bytes)}</div>
-                      </div>
-                      <a href={f.download_url} target="_blank" rel="noreferrer" className="px-3.5 py-1.5 text-xs s-btn-ghost shrink-0">تنزيل</a>
-                    </div>
-                  ))
-                )}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h1 className="text-2xl font-semibold">الملفات وقاعدة المعرفة</h1>
+                <div className="s-tabs-track">
+                  <button
+                    type="button"
+                    data-active={filesSubTab === 'files'}
+                    onClick={() => setFilesSubTab('files')}
+                    className="s-tab"
+                  >
+                    الملفات ({files.length})
+                  </button>
+                  <button
+                    type="button"
+                    data-active={filesSubTab === 'knowledge'}
+                    onClick={() => setFilesSubTab('knowledge')}
+                    className="s-tab"
+                  >
+                    قاعدة المعرفة (RAG)
+                  </button>
+                </div>
               </div>
+              {filesSubTab === 'knowledge' ? (
+                <KnowledgePanel onNotify={notify} />
+              ) : (
+                <div className="s-card p-4 space-y-1">
+                  {files.length === 0 ? (
+                    <p className="text-sm p-3" style={{ color: 'var(--s-muted)' }}>لا توجد ملفات محفوظة حالياً.</p>
+                  ) : (
+                    files.map((f) => (
+                      <div key={f.id} className="s-row px-4 py-3 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium truncate">{f.filename}</div>
+                          <div className="text-xs" style={{ color: 'var(--s-muted)' }}>{f.mime} · {formatBytes(f.size_bytes)}</div>
+                        </div>
+                        <a href={f.download_url} target="_blank" rel="noreferrer" className="px-3.5 py-1.5 text-xs s-btn-ghost shrink-0">تنزيل</a>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1995,8 +2111,65 @@ export function App() {
                     <div className="pb-5 border-b" style={{ borderColor: 'var(--s-border)' }}>
                       <h1 className="text-xl font-semibold tracking-tight">الذاكرة والتفضيلات</h1>
                       <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
-                        المعلومات والتفضيلات الدائمة التي يعتمدها سند في ردوده وقراراته اليومية. يمكنك مراجعتها أو تعديلها أو حذفها في أي وقت.
+                        المظهر والخط والمعلومات الدائمة التي يعتمدها سند في ردوده وقراراته اليومية.
                       </p>
+                    </div>
+
+                    <div className="s-settings-group">
+                      <div className="s-settings-header">
+                        <div className="text-xs font-semibold">المظهر والواجهة (Zen Inspired)</div>
+                      </div>
+                      <div className="s-settings-row flex-wrap">
+                        <div>
+                          <div className="text-sm font-medium">نمط الألوان</div>
+                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>اختر الداكن أو الفاتح أو تلقائي حسب النظام</div>
+                        </div>
+                        <div className="s-tabs-track">
+                          {([
+                            { id: 'system', label: 'تلقائي' },
+                            { id: 'dark', label: 'داكن' },
+                            { id: 'light', label: 'فاتح' },
+                          ] as const).map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              data-active={themePref === m.id}
+                              onClick={() => setThemePref(m.id)}
+                              className="s-tab"
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="s-settings-row flex-wrap">
+                        <div>
+                          <div className="text-sm font-medium">الخط العربي</div>
+                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>خطوط محلية مدمجة بدون تتبع خارجي</div>
+                        </div>
+                        <div className="s-tabs-track">
+                          <button type="button" data-active={fontPref === 'ibm'} onClick={() => setFontPref('ibm')} className="s-tab">
+                            IBM Plex Arabic
+                          </button>
+                          <button type="button" data-active={fontPref === 'cairo'} onClick={() => setFontPref('cairo')} className="s-tab">
+                            Cairo
+                          </button>
+                        </div>
+                      </div>
+                      <div className="s-settings-row flex-wrap">
+                        <div>
+                          <div className="text-sm font-medium">كثافة العرض</div>
+                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>مريح للقراءة أو مدمج لعرض معلومات أكثر</div>
+                        </div>
+                        <div className="s-tabs-track">
+                          <button type="button" data-active={densityPref === 'comfortable'} onClick={() => setDensityPref('comfortable')} className="s-tab">
+                            مريح
+                          </button>
+                          <button type="button" data-active={densityPref === 'compact'} onClick={() => setDensityPref('compact')} className="s-tab">
+                            مدمج
+                          </button>
+                        </div>
+                      </div>
                     </div>
 
                     <div className="s-settings-group">
@@ -2569,6 +2742,33 @@ export function App() {
           </div>
         </div>
       )}
+
+      <CommandPalette
+        open={cmdkOpen}
+        onClose={() => setCmdkOpen(false)}
+        isDark={theme === 'dark'}
+        items={[
+          { id: 'act-new', group: 'إجراءات سريعة', label: 'محادثة جديدة', keywords: 'new chat', icon: 'new', onSelect: () => { setSection('chat'); openConversation(null); } },
+          { id: 'act-theme', group: 'إجراءات سريعة', label: theme === 'dark' ? 'التبديل إلى الوضع الفاتح' : 'التبديل إلى الوضع الداكن', keywords: 'theme dark light', icon: 'theme', onSelect: toggleTheme },
+          { id: 'act-doctor', group: 'إجراءات سريعة', label: 'فحص النظام (System Doctor)', keywords: 'doctor health diagnostics', icon: 'doctor', onSelect: () => setSection('security') },
+          { id: 'act-backup', group: 'إجراءات سريعة', label: 'تصدير نسخة احتياطية ZIP', keywords: 'backup export sqlite', icon: 'backup', onSelect: () => { window.open('/v1/system/backup', '_blank'); } },
+          { id: 'nav-home', group: 'الأقسام', label: 'الرئيسية', keywords: 'home dashboard', icon: 'home', onSelect: () => setSection('home') },
+          { id: 'nav-chat', group: 'الأقسام', label: 'المحادثة', keywords: 'chat', icon: 'chat', onSelect: () => setSection('chat') },
+          { id: 'nav-email', group: 'الأقسام', label: 'البريد الإلكتروني', keywords: 'email gmail outlook', icon: 'email', onSelect: () => setSection('email') },
+          { id: 'nav-jobs', group: 'الأقسام', label: 'الوظائف والسيرة الذاتية', keywords: 'jobs linkedin cv', icon: 'jobs', onSelect: () => setSection('jobs') },
+          { id: 'nav-tasks', group: 'الأقسام', label: 'المهام والروتين والمهارات', keywords: 'tasks routines skills', icon: 'tasks', onSelect: () => setSection('tasks') },
+          { id: 'nav-files', group: 'الأقسام', label: 'الملفات والمستندات', keywords: 'files pdf office', icon: 'files', onSelect: () => setSection('files') },
+          { id: 'nav-browser', group: 'الأقسام', label: 'المتصفح المعزول', keywords: 'browser playwright', icon: 'browser', onSelect: () => setSection('browser') },
+          { id: 'nav-models', group: 'الإعدادات', label: 'مزودو النماذج', keywords: 'models llm ollama omniroute', icon: 'models', onSelect: () => setSection('models') },
+          { id: 'nav-integrations', group: 'الإعدادات', label: 'الحسابات والتكاملات', keywords: 'integrations whatsapp telegram oauth', icon: 'integrations', onSelect: () => setSection('integrations') },
+          { id: 'nav-permissions', group: 'الإعدادات', label: 'الصلاحيات والموافقات', keywords: 'permissions hitl', icon: 'permissions', onSelect: () => setSection('permissions') },
+          { id: 'nav-preferences', group: 'الإعدادات', label: 'الذاكرة والمظهر والتفضيلات', keywords: 'memory preferences theme font', icon: 'preferences', onSelect: () => setSection('preferences') },
+          { id: 'nav-security', group: 'الإعدادات', label: 'الأمان وإقران أندرويد', keywords: 'security passkey qr android', icon: 'security', onSelect: () => setSection('security') },
+          { id: 'nav-profile', group: 'الإعدادات', label: 'الملف الشخصي', keywords: 'profile password', icon: 'profile', onSelect: () => setSection('profile') },
+        ] satisfies CommandItem[]}
+      />
+
+      <ArtifactDrawer artifact={activeArtifact} onClose={() => setActiveArtifact(null)} />
 
       {toast && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 px-5 py-2.5 text-sm s-btn-primary z-50">

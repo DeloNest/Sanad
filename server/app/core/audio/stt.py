@@ -6,9 +6,8 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import yaml
 
-from app.config import settings
+from app.core.llm.profiles import load_models_config
 from app.core.safety.logging_filter import logger
 
 
@@ -16,7 +15,7 @@ class STTProvider:
     """مزود تحويل الصوت إلى نص عبر واجهات متوافقة مع Whisper / OpenAI."""
 
     def __init__(self, config_path: str | Path | None = None) -> None:
-        self.config_path = Path(config_path or settings.llm_profiles_file)
+        self.config_path = Path(config_path) if config_path is not None else None
         self.base_url = os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
         self.model = "whisper-1"
         self.api_key = ""
@@ -36,21 +35,25 @@ class STTProvider:
         return os.environ.get(key_env, "").strip()
 
     def _load_config(self) -> None:
-        if not self.config_path.is_file():
-            return
         try:
-            with open(self.config_path, encoding="utf-8") as f:
-                data = yaml.safe_load(f) or {}
-            stt_conf = data.get("profiles", {}).get("stt", {})
-            chain = stt_conf.get("chain", [])
-            if chain:
-                entry = chain[0]
-                self.base_url = entry.get("base_url", self.base_url).rstrip("/")
-                self.model = entry.get("model", self.model)
-                key_env = entry.get("api_key_env", "")
-                self.api_key = self._resolve_key(key_env, entry.get("api_key"))
+            cfg = load_models_config(self.config_path)
+            stt_conf = cfg.profiles.get("stt")
+            if stt_conf and stt_conf.chain:
+                entry = stt_conf.chain[0]
+                if entry.base_url:
+                    self.base_url = entry.base_url.rstrip("/")
+                if entry.model:
+                    self.model = entry.model
+                self.api_key = self._resolve_key(entry.api_key_env, entry.api_key)
         except Exception as e:
             logger.warning("stt_config_load_failed", error=str(e))
+
+    def reload(self) -> None:
+        """إعادة تحميل إعدادات STT ديناميكياً من models.yaml (بأولوية /data/models.yaml)."""
+        self.base_url = os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+        self.model = "whisper-1"
+        self.api_key = ""
+        self._load_config()
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:

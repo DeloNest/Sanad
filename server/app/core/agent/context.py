@@ -207,6 +207,20 @@ async def assemble_agent_context(
     except Exception as exc:  # noqa: BLE001
         logger.warning("context_skills_snapshot_failed", error=str(exc))
 
+    try:
+        from app.core.mcp.client import load_mcp_servers
+
+        mcp_servers = [s for s in await load_mcp_servers(session) if s.get("enabled", True)]
+        if mcp_servers:
+            mcp_desc = "، ".join(
+                f"{s.get('name')} ({len(s.get('discovered_tools', []))} أداة)" for s in mcp_servers
+            )
+            ctx_lines.append(
+                f"- خوادم MCP المتصلة: {mcp_desc} (استخدم mcp_list_tools و mcp_invoke_tool — الأدوات المعدّلة تمر عبر موافقة المستخدم)."
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("context_mcp_snapshot_failed", error=str(exc))
+
     ctx_lines.append(
         "- قاعدة ذهبية لتجربة المستخدم: لا تماطل ولا تطلب من المستخدم الذهاب لصفحة أخرى أو تكرار طلبه. "
         "إذا طلب إرسال بريد أو رسالة أو إعادة إرسالها، استدعِ الأداة (email_send / browser_send_message / propose_reply) مباشرة فوراً لتظهر له بطاقة الاعتماد في المحادثة. "

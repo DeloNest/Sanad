@@ -1,5 +1,6 @@
 """محرك الاعتماد البشري (HITL Engine) وفرض القواعد الأمنية R-01..R-06 بقفل SQLite ذري."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -150,6 +151,11 @@ class HITLEngine:
             msg_type="action_request",
             payload=request_payload,
         )
+        # إرسال نسخة تفاعلية لبوت تيليجرام الموثوق إن كان مفعلاً (لا يعطّل التدفق الرئيسي أبداً)
+        with contextlib.suppress(Exception):
+            from app.core.channels.telegram_business import send_telegram_hitl_card
+
+            await send_telegram_hitl_card(session, action, preview_data)
         return action
 
     @staticmethod
@@ -347,10 +353,66 @@ class HITLEngine:
             )
             return
 
+        # تنفيذ أداة MCP الخارجية بعد الموافقة البشرية (Tier 2 / Tier 3)
+        if action.kind == "mcp_invoke_tool":
+            from app.core.mcp.client import mcp_client
+
+            try:
+                mcp_res = await mcp_client.call_tool(
+                    session=session,
+                    server_id=str(args_data.get("server_id", "")),
+                    tool_name=str(args_data.get("tool_name", "")),
+                    arguments=(
+                        args_data.get("arguments")
+                        if isinstance(args_data.get("arguments"), dict)
+                        else {}
+                    ),
+                )
+                action.status = "EXECUTED" if mcp_res.get("ok") else "FAILED"
+                action.result_json = json.dumps(mcp_res, ensure_ascii=False)
+            except Exception as e:  # noqa: BLE001
+                action.status = "FAILED"
+                action.result_json = json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+            action.executed_at = now_iso
+            await append_audit_log(
+                session=session,
+                actor="server",
+                event="mcp_tool_dispatched",
+                ref_id=action.id,
+                details={
+                    "server_id": str(args_data.get("server_id", "")),
+                    "tool_name": str(args_data.get("tool_name", "")),
+                    "status": action.status,
+                },
+            )
+            return
+
+        # تنفيذ إنشاء موعد تقويم مع مدعوين بعد الموافقة البشرية والبصمة (Tier 3)
+        if action.kind == "calendar_create":
+            from app.tools.calendar import CalendarCreateArgs, persist_calendar_event
+
+            try:
+                cal_params = CalendarCreateArgs.model_validate(args_data)
+                cal_res = await persist_calendar_event(session, device_id, cal_params)
+                action.status = "EXECUTED"
+                action.result_json = json.dumps({"ok": True, **cal_res}, ensure_ascii=False)
+            except Exception as e:  # noqa: BLE001
+                action.status = "FAILED"
+                action.result_json = json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+            action.executed_at = now_iso
+            await append_audit_log(
+                session=session,
+                actor="server",
+                event="calendar_create_dispatched",
+                ref_id=action.id,
+                details={"status": action.status},
+            )
+            return
+
         # تنفيذ إرسال بريد إلكتروني عبر حسابات البريد المتعددة (IMAP/SMTP) أو متصفح سند الدائم (Gmail/Outlook) بعد الموافقة البشرية
-        if action.executor == "email_multi" or action.kind == "email_send":
+        if action.executor == "email_multi" or action.kind in ("email_send", "gmail_send"):
             acc_id = str(args_data.get("account_id", ""))
-            to_addr = str(args_data.get("to", ""))
+            to_addr = str(args_data.get("to") or args_data.get("recipient") or "")
             subject = str(args_data.get("subject", ""))
             body_txt = str(args_data.get("body") or args_data.get("text") or "")
             try:

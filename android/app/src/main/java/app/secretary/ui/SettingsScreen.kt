@@ -30,7 +30,9 @@ import app.secretary.SanadApplication
 import app.secretary.core.network.ConnectionStatus
 import app.secretary.core.update.AppUpdateInfo
 import app.secretary.core.update.AppUpdater
+import app.secretary.ui.theme.SanadFontChoice
 import app.secretary.ui.theme.SanadMonoFontFamily
+import app.secretary.ui.theme.SanadThemeMode
 import app.secretary.ui.theme.StatusCritical
 import app.secretary.ui.theme.StatusSuccess
 import app.secretary.ui.theme.StatusWarning
@@ -42,8 +44,12 @@ fun SettingsScreen(
     connectionStatus: ConnectionStatus,
     isNotificationAccessGranted: Boolean,
     isDarkTheme: Boolean = true,
+    themeMode: SanadThemeMode = if (isDarkTheme) SanadThemeMode.DARK else SanadThemeMode.LIGHT,
+    fontChoice: SanadFontChoice = SanadFontChoice.IBM_PLEX,
     onBack: () -> Unit = {},
     onToggleDarkTheme: (Boolean) -> Unit = {},
+    onSelectThemeMode: (SanadThemeMode) -> Unit = { onToggleDarkTheme(it != SanadThemeMode.LIGHT) },
+    onSelectFontChoice: (SanadFontChoice) -> Unit = {},
     onOpenNotificationSettings: () -> Unit,
     onSyncAll: () -> Unit,
     onUnpair: () -> Unit,
@@ -90,27 +96,63 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // المظهر
+            // المظهر والخط العربي (Zen Inspired)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("الوضع الداكن", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Column {
+                        Text("المظهر (Zen Inspired)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (isDarkTheme) "ثيم Zen Inspired الداكن" else "ثيم Zen Inspired الفاتح",
+                            "اختر الداكن أو الفاتح أو تلقائي حسب النظام",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(checked = isDarkTheme, onCheckedChange = onToggleDarkTheme)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            SanadThemeMode.SYSTEM to "تلقائي",
+                            SanadThemeMode.DARK to "داكن",
+                            SanadThemeMode.LIGHT to "فاتح"
+                        ).forEach { (mode, label) ->
+                            val active = themeMode == mode
+                            FilterChip(
+                                selected = active,
+                                onClick = { onSelectThemeMode(mode) },
+                                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("الخط العربي", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                SanadFontChoice.IBM_PLEX to "IBM Plex",
+                                SanadFontChoice.CAIRO to "Cairo"
+                            ).forEach { (fc, label) ->
+                                FilterChip(
+                                    selected = fontChoice == fc,
+                                    onClick = { onSelectFontChoice(fc) },
+                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

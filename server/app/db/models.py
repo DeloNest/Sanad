@@ -476,3 +476,19 @@ class BrowserAuditStep(Base):
     url: Mapped[str] = mapped_column(String, nullable=False)
     detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     ts: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class KnowledgeChunk(Base):
+    """مقاطع مكتبة المعرفة الشخصية للبحث الهجين (FTS5 BM25 + Vector Cosine RRF)."""
+
+    __tablename__ = "knowledge_chunks"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    file_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    source_name: Mapped[str] = mapped_column(String, nullable=False)
+    workspace: Mapped[str] = mapped_column(String, default="general", nullable=False, index=True)
+    chunk_index: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    content_norm: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(String, nullable=False)

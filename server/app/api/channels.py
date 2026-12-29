@@ -35,6 +35,7 @@ class TelegramConfigRequest(BaseModel):
     enabled: bool
     bot_token: str | None = None
     webhook_secret: str | None = None
+    owner_chat_id: str | None = None
     dm_policy: str = Field(default="allowlist")
     allowed_users: list[str] = Field(default_factory=list)
 
@@ -259,6 +260,8 @@ async def update_telegram_config(
     existing = json.loads(row.value_json) if row else {}
     existing["enabled"] = req.enabled
     existing["dm_policy"] = req.dm_policy
+    if req.owner_chat_id is not None:
+        existing["owner_chat_id"] = req.owner_chat_id.strip()
     existing["allowed_users"] = [u.strip() for u in req.allowed_users if u and u.strip()]
     existing["updated_at"] = now_iso
     if row:

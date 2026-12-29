@@ -30,22 +30,31 @@ from app.db.models import LLMUsage
 
 # جدول تسعير افتراضي ($ لكل مليون توكن: إدخال، إخراج) في حال عدم تحديده في الإعدادات
 DEFAULT_MODEL_PRICING: dict[str, tuple[float, float]] = {
+    "gpt-5": (1.25, 10.00),
+    "gpt-4.1-nano": (0.10, 0.40),
+    "gpt-4.1-mini": (0.40, 1.60),
     "gpt-4.1": (2.00, 8.00),
     "gpt-4o-mini": (0.15, 0.60),
     "gpt-4o": (2.50, 10.00),
     "o4-mini": (1.10, 4.40),
     "o3-mini": (1.10, 4.40),
+    "claude-sonnet-4-5": (3.00, 15.00),
+    "claude-opus-4-5": (5.00, 25.00),
+    "claude-haiku-4-5": (1.00, 5.00),
     "claude-sonnet-4": (3.00, 15.00),
     "claude-opus-4": (15.00, 75.00),
     "claude-3-5-sonnet": (3.00, 15.00),
     "claude-3-5-haiku": (0.80, 4.00),
     "gemini-2.5-flash": (0.15, 0.60),
     "gemini-2.5-pro": (1.25, 10.00),
+    "deepseek-v3": (0.27, 1.10),
+    "deepseek-r1": (0.55, 2.19),
     "deepseek-chat": (0.27, 1.10),
     "deepseek-reasoner": (0.55, 2.19),
     "grok-3-mini": (0.30, 0.50),
     "grok-3": (3.00, 15.00),
     "mistral-large": (2.00, 6.00),
+    "qwen-plus": (0.40, 1.20),
     "qwen-max": (1.60, 6.40),
 }
 
@@ -260,6 +269,7 @@ class LLMClient:
                 raise ValueError("Daily LLM token budget exceeded (R-18)")
 
         errors: list[str] = []
+        yielded_any = False
 
         for entry in profile_config.chain:
             if not self._check_entry_policies(
@@ -284,6 +294,7 @@ class LLMClient:
                         if cli_ttft == 0:
                             cli_ttft = int((time.perf_counter() - t0) * 1000)
                         cli_parts.append(delta)
+                        yielded_any = True
                         yield LLMStreamEvent(type="text_delta", text=delta)
                     cli_latency = int((time.perf_counter() - t0) * 1000)
                     full_cli_text = "".join(cli_parts)
@@ -325,6 +336,8 @@ class LLMClient:
                         session=session,
                         t0=t0,
                     ):
+                        if ev.type == "text_delta" and ev.text:
+                            yielded_any = True
                         yield ev
                     return
 
@@ -363,6 +376,7 @@ class LLMClient:
                         if ttft_ms == 0:
                             ttft_ms = int((time.perf_counter() - t0) * 1000)
                         full_text_parts.append(delta.content)
+                        yielded_any = True
                         yield LLMStreamEvent(type="text_delta", text=delta.content)
 
                     if delta.tool_calls:
@@ -451,6 +465,21 @@ class LLMClient:
                     error=err_msg,
                 )
 
+        # إذا فشل البروفايل السريع (fast) قبل بث أي نص، نتراجع تلقائياً إلى البروفايل الرئيسي (reasoner)
+        if profile == "fast" and not yielded_any and "reasoner" in self.config.profiles:
+            reasoner_prof = self.config.profiles.get("reasoner")
+            if reasoner_prof and reasoner_prof.enabled and reasoner_prof.chain:
+                async for ev in self.chat_stream(
+                    profile="reasoner",
+                    messages=messages,
+                    tools=tools,
+                    response_format=response_format,
+                    sensitivity_max=sensitivity_max,
+                    session=session,
+                ):
+                    yield ev
+                return
+
         raise RuntimeError(
             f"All LLM chain entries failed for profile '{profile}': {'; '.join(errors)}"
         )
@@ -475,18 +504,20 @@ class LLMClient:
             if role == "system":
                 system_parts.append(str(content))
             elif role == "tool":
-                anth_messages.append(
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": m.get("tool_call_id", ""),
-                                "content": str(content),
-                            }
-                        ],
-                    }
-                )
+                result_block = {
+                    "type": "tool_result",
+                    "tool_use_id": m.get("tool_call_id", ""),
+                    "content": str(content),
+                }
+                # Anthropic API يرفض رسالتي user متتاليتين: ندمج tool_result المتتالية في رسالة واحدة
+                if (
+                    anth_messages
+                    and anth_messages[-1]["role"] == "user"
+                    and isinstance(anth_messages[-1]["content"], list)
+                ):
+                    anth_messages[-1]["content"].append(result_block)
+                else:
+                    anth_messages.append({"role": "user", "content": [result_block]})
             elif role == "assistant" and m.get("tool_calls"):
                 blocks: list[dict[str, Any]] = []
                 if content:
@@ -506,6 +537,31 @@ class LLMClient:
                         }
                     )
                 anth_messages.append({"role": "assistant", "content": blocks})
+            elif role == "user" and isinstance(content, list):
+                anth_blocks: list[dict[str, Any]] = []
+                for blk in content:
+                    if not isinstance(blk, dict):
+                        continue
+                    btype = blk.get("type")
+                    if btype == "text":
+                        anth_blocks.append({"type": "text", "text": str(blk.get("text", ""))})
+                    elif btype == "image_url":
+                        raw_url = str((blk.get("image_url") or {}).get("url") or "")
+                        if raw_url.startswith("data:") and ";base64," in raw_url:
+                            header_part, b64_data = raw_url.split(";base64,", 1)
+                            media_type = header_part.removeprefix("data:") or "image/png"
+                            anth_blocks.append(
+                                {
+                                    "type": "image",
+                                    "source": {
+                                        "type": "base64",
+                                        "media_type": media_type,
+                                        "data": b64_data,
+                                    },
+                                }
+                            )
+                if anth_blocks:
+                    anth_messages.append({"role": "user", "content": anth_blocks})
             else:
                 anth_messages.append({"role": role, "content": str(content)})
 
@@ -516,9 +572,19 @@ class LLMClient:
             "stream": True,
         }
         if system_parts:
-            body["system"] = "\n\n".join(system_parts)
+            system_text = "\n\n".join(system_parts)
+            if len(system_text) >= 1024:
+                body["system"] = [
+                    {
+                        "type": "text",
+                        "text": system_text,
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ]
+            else:
+                body["system"] = system_text
         if tools:
-            body["tools"] = [
+            anth_tools = [
                 {
                     "name": t["function"]["name"],
                     "description": t["function"].get("description", ""),
@@ -526,6 +592,9 @@ class LLMClient:
                 }
                 for t in tools
             ]
+            if anth_tools:
+                anth_tools[-1]["cache_control"] = {"type": "ephemeral"}
+            body["tools"] = anth_tools
 
         base = entry.base_url.rstrip("/")
         url = f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages"
@@ -558,7 +627,10 @@ class LLMClient:
 
                 if ev_type == "message_start":
                     usage = ev_data.get("message", {}).get("usage", {})
-                    tokens_in = usage.get("input_tokens", tokens_in)
+                    base_in = int(usage.get("input_tokens", 0) or 0)
+                    cache_read = int(usage.get("cache_read_input_tokens", 0) or 0)
+                    cache_create = int(usage.get("cache_creation_input_tokens", 0) or 0)
+                    tokens_in = base_in + cache_read + cache_create or tokens_in
                 elif ev_type == "content_block_start":
                     cb = ev_data.get("content_block", {})
                     if cb.get("type") == "tool_use":

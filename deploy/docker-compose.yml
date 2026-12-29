@@ -13,7 +13,7 @@ services:
       APP_ENV: "${APP_ENV:-prod}"
       DATABASE_URL: "sqlite+aiosqlite:////data/sanad.db"
       ENC_KEY: "${ENC_KEY:?Set ENC_KEY in .env (openssl rand -hex 32)}"
-      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env (openssl rand -hex 32)}"
+      JWT_SIGNING_KEY: "${JWT_SIGNING_KEY:-}"
       PEPPER: "${PEPPER:?Set PEPPER in .env (openssl rand -hex 32)}"
       EMBEDDED_WORKER: "true"
       AUTO_INIT_DB: "true"

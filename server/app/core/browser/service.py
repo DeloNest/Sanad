@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.core.safety.sandbox import validate_outbound_url
+from app.core.safety.sandbox import validate_outbound_url_async
 from app.db.base import async_session_factory
 from app.db.models import BrowserAuditStep
 
@@ -299,7 +299,7 @@ class SanadBrowserService:
             )
 
             async def _route_guard(route: Any) -> None:
-                ok, _ = validate_outbound_url(
+                ok, _ = await validate_outbound_url_async(
                     route.request.url,
                     allowlist=self.allowlist or None,
                     allow_local_llm=False,
@@ -321,7 +321,7 @@ class SanadBrowserService:
 
     async def navigate(self, url: str, actor: str = "agent") -> dict[str, Any]:
         """الانتقال إلى رابط بعد التحقق الصارم من القائمة المسموحة وحجب الشبكة الداخلية مع استعادة تلقائية عند انقطاع القناة."""
-        ok, reason = validate_outbound_url(
+        ok, reason = await validate_outbound_url_async(
             url,
             allowlist=self.allowlist or None,
             allow_local_llm=False,

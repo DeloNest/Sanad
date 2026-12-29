@@ -1,5 +1,6 @@
 """طبقة العزل الافتراضي (Sandbox) وحماية SSRF وخزنة حقن الأسرار عند التنفيذ فقط."""
 
+import asyncio
 import ipaddress
 import re
 import socket
@@ -83,6 +84,68 @@ def validate_outbound_url(
             # حل DNS وفحص جميع عناوين IP التي يرجعها النطاق (يمنع nip.io / DNS rebinding للداخل)
             try:
                 infos = socket.getaddrinfo(hostname, None)
+                for info in infos:
+                    sock_ip = ipaddress.ip_address(info[4][0])
+                    if _is_ip_internal(sock_ip):
+                        is_internal = True
+                        break
+            except OSError:
+                pass
+
+    if is_internal and not allow_local_llm:
+        return False, f"محجوب أمنياً: لا يُسمح بالوصول للشبكة الداخلية ({hostname})"
+
+    if allowlist:
+        allowed_lower = [d.strip().lower().rstrip(".") for d in allowlist if d.strip()]
+        if not any(hostname == d or hostname.endswith(f".{d}") for d in allowed_lower):
+            return False, f"النطاق '{hostname}' غير مدرج في قائمة المواقع المسموحة"
+
+    return True, "ok"
+
+
+async def validate_outbound_url_async(
+    url: str,
+    allowlist: list[str] | None = None,
+    allow_local_llm: bool = False,
+) -> tuple[bool, str]:
+    """نسخة غير متزامنة من فحص SSRF تستخدم حل DNS غير الحاجز داخل حلقة asyncio."""
+    try:
+        parsed = urlparse(url.strip())
+    except Exception:
+        return False, "صيغة الرابط غير صالحة"
+
+    if parsed.scheme not in ("http", "https"):
+        return False, f"البروتوكول '{parsed.scheme}' غير مسموح (يُسمح فقط بـ http/https)"
+
+    hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not hostname:
+        return False, "الرابط يفتقد اسم النطاق"
+
+    if hostname in ("169.254.169.254", "metadata.google.internal", "metadata"):
+        return False, "محجوب أمنياً: عنوان بيانات سحابية داخلية"
+
+    if hostname.isdigit() or hostname.startswith("0x"):
+        try:
+            num_ip = ipaddress.ip_address(int(hostname, 0))
+            if _is_ip_internal(num_ip) and not allow_local_llm:
+                return False, f"محجوب أمنياً: عنوان IP رقمي داخلي ({hostname})"
+        except ValueError:
+            return False, f"محجوب أمنياً: اسم نطاق رقمي غير صالح ({hostname})"
+
+    is_internal = (
+        hostname in _BLOCKED_HOSTNAMES
+        or hostname.endswith(".local")
+        or hostname.endswith(".internal")
+    )
+    if not is_internal:
+        try:
+            ip = ipaddress.ip_address(hostname)
+            if _is_ip_internal(ip):
+                is_internal = True
+        except ValueError:
+            try:
+                loop = asyncio.get_running_loop()
+                infos = await loop.getaddrinfo(hostname, None)
                 for info in infos:
                     sock_ip = ipaddress.ip_address(info[4][0])
                     if _is_ip_internal(sock_ip):

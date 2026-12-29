@@ -78,13 +78,63 @@ class GmailCreateDraftTool(BaseTool):
     args_model: type[BaseModel] = GmailCreateDraftArgs
 
     async def run(self, args: BaseModel, ctx: dict[str, Any]) -> dict[str, Any]:
+        import base64
+        from email.message import EmailMessage
+
+        import httpx
+
+        from app.api.oauth_connect import get_valid_oauth_access_token
+
         params = GmailCreateDraftArgs.model_validate(args.model_dump())
-        return {
-            "recipient": params.recipient,
-            "subject": params.subject,
-            "status": "not_connected",
-            "message": "حساب Gmail غير مربوط عبر OAuth بعد. اربط Google Workspace من صفحة الإضافات أولاً.",
-        }
+        session = ctx.get("session")
+
+        async def _create_draft(s: Any) -> dict[str, Any]:
+            tok = await get_valid_oauth_access_token(s, "google")
+            if not tok:
+                return {
+                    "recipient": params.recipient,
+                    "subject": params.subject,
+                    "status": "not_connected",
+                    "message": "حساب Gmail غير مربوط عبر OAuth بعد. اربط Google من «الحسابات والخدمات» أولاً.",
+                }
+            access_token, account_email = tok
+            msg = EmailMessage()
+            msg["To"] = params.recipient
+            msg["Subject"] = params.subject
+            if account_email:
+                msg["From"] = account_email
+            msg.set_content(params.body)
+            raw_b64 = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii").rstrip("=")
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    resp = await client.post(
+                        "https://gmail.googleapis.com/gmail/v1/users/me/drafts",
+                        headers={"Authorization": f"Bearer {access_token}"},
+                        json={"message": {"raw": raw_b64}},
+                    )
+                    if resp.status_code in (200, 201):
+                        data = resp.json()
+                        return {
+                            "status": "draft_created",
+                            "draft_id": str(data.get("id", "")),
+                            "recipient": params.recipient,
+                            "subject": params.subject,
+                        }
+                    return {
+                        "status": "error",
+                        "http_status": resp.status_code,
+                        "message": f"تعذر إنشاء المسودة في Gmail ({resp.status_code}).",
+                    }
+            except Exception as exc:  # noqa: BLE001
+                return {
+                    "status": "error",
+                    "message": f"تعذر الاتصال بواجهة Gmail: {exc}",
+                }
+
+        if session:
+            return await _create_draft(session)
+        async with async_session_factory() as sess:
+            return await _create_draft(sess)
 
 
 class GmailSendArgs(BaseModel):
@@ -124,6 +174,7 @@ class GmailSendTool(BaseTool):
                     f"تنبيه: المستلم '{params.recipient}' ليس مسجلاً في جهات اتصالك المعتمدة"
                 )
 
+            elevated = int(ctx.get("elevated_tier") or 0)
             action = await HITLEngine.create_action(
                 session=s,
                 device_id=device_id,
@@ -132,6 +183,7 @@ class GmailSendTool(BaseTool):
                 session_tainted=True,
                 recipient_info={"email": params.recipient, "name": params.recipient},
                 extra_warnings=extra_warnings,
+                risk_tier_override=elevated if elevated > self.risk_tier else None,
             )
 
             return {

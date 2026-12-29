@@ -69,10 +69,29 @@ val DarkOnError = Color(0xFFFFFFFF)
 val DarkErrorContainer = Color(0xFF2E1616)
 val DarkOnErrorContainer = Color(0xFFEF4444)
 
-// ألوان الحالات الدلالية
-val StatusSuccess = Color(0xFF5CB88A)
-val StatusSuccessContainer = Color(0xFF13261D)
-val StatusWarning = Color(0xFFD4A359)
-val StatusWarningContainer = Color(0xFF292013)
-val StatusCritical = Color(0xFFEF4444)
-val StatusCriticalContainer = Color(0xFF2E1616)
+// ألوان الحالات الدلالية للوضعين الفاتح والداكن (متوافقة مع WCAG AA و Zen Inspired)
+val LightStatusSuccess = Color(0xFF2D7A56)
+val LightStatusSuccessContainer = Color(0xFFDCEBE2)
+val LightStatusWarning = Color(0xFFA86A14)
+val LightStatusWarningContainer = Color(0xFFF3E7D2)
+val LightStatusCritical = Color(0xFFDC2626)
+val LightStatusCriticalContainer = Color(0xFFFBE2E2)
+val LightStatusInfo = Color(0xFF2C6A99)
+val LightStatusInfoContainer = Color(0xFFDCE8F2)
+
+val DarkStatusSuccess = Color(0xFF63BA8D)
+val DarkStatusSuccessContainer = Color(0xFF15291E)
+val DarkStatusWarning = Color(0xFFDCAA5C)
+val DarkStatusWarningContainer = Color(0xFF2A2113)
+val DarkStatusCritical = Color(0xFFEF4444)
+val DarkStatusCriticalContainer = Color(0xFF2E1616)
+val DarkStatusInfo = Color(0xFF6DA8D6)
+val DarkStatusInfoContainer = Color(0xFF142430)
+
+// ثوابت التوافق العكسي (يُفضّل استخدام LocalSanadSemanticColors.current)
+val StatusSuccess = DarkStatusSuccess
+val StatusSuccessContainer = DarkStatusSuccessContainer
+val StatusWarning = DarkStatusWarning
+val StatusWarningContainer = DarkStatusWarningContainer
+val StatusCritical = DarkStatusCritical
+val StatusCriticalContainer = DarkStatusCriticalContainer

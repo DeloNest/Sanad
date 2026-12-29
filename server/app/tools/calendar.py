@@ -252,6 +252,47 @@ class CalendarListTool(BaseTool):
         return {"events": events_list, "count": len(events_list), "sources": sources}
 
 
+async def persist_calendar_event(
+    session: AsyncSession,
+    device_id: str,
+    params: "CalendarCreateArgs",
+) -> dict[str, Any]:
+    """إنشاء الموعد فعلياً في التقويم السحابي (إن رُبط) والمحلي داخل قاعدة البيانات."""
+    from app.db.models import Device
+
+    cloud_res = await _create_cloud_calendar_event(session, params)
+    event_id = f"cal_{secrets.token_hex(6)}"
+    now_iso = datetime.now(UTC).isoformat()
+    ext_id = cloud_res[1] if cloud_res else f"ext_{secrets.token_hex(6)}"
+    valid_dev_id: str | None = None
+    if device_id:
+        dev_res = await session.execute(select(Device.id).where(Device.id == device_id))
+        valid_dev_id = dev_res.scalar_one_or_none()
+    event = Event(
+        id=event_id,
+        device_id=valid_dev_id,
+        source="calendar",
+        external_id=ext_id,
+        thread_key=f"calendar:{event_id}",
+        sender_name="المستخدم",
+        content=params.title,
+        reply_capable=0,
+        occurred_at=params.start_time,
+        received_at=now_iso,
+    )
+    session.add(event)
+    await session.flush()
+    return {
+        "event_id": event.id,
+        "cloud_provider": cloud_res[0] if cloud_res else "local",
+        "cloud_event_id": cloud_res[1] if cloud_res else None,
+        "title": params.title,
+        "start_time": params.start_time,
+        "end_time": params.end_time,
+        "status": "created",
+    }
+
+
 class CalendarCreateArgs(BaseModel):
     title: str = Field(..., description="عنوان الموعد أو الاجتماع")
     start_time: str = Field(..., description="تاريخ ووقت البدء بصيغة ISO 8601")
@@ -275,8 +316,10 @@ class CalendarCreateTool(BaseTool):
         device_id = ctx.get("device_id", "")
         session = ctx.get("session")
 
-        # إذا وُجد مدعوون، يُعد إجراءً عالي الخطورة Tier 3 ويتطلب اعتماداً بشرياً صريحاً
+        # إذا وُجد مدعوون، يُعد إجراءً عالي الخطورة Tier 3 ويتطلب اعتماداً بشرياً صريحاً مع البصمة
         if params.attendees and len(params.attendees) > 0:
+            elevated = int(ctx.get("elevated_tier") or 0)
+            target_tier = max(3, elevated)
 
             async def _create_hitl(s: AsyncSession) -> dict[str, Any]:
                 action = await HITLEngine.create_action(
@@ -287,10 +330,12 @@ class CalendarCreateTool(BaseTool):
                     session_tainted=True,
                     recipient_info={"attendees": params.attendees},
                     extra_warnings=[f"إرسال دعوات خارجية إلى {len(params.attendees)} مدعو"],
+                    risk_tier_override=target_tier,
                 )
                 return {
                     "action_id": action.id,
                     "status": "PENDING_APPROVAL",
+                    "risk_tier": action.risk_tier,
                     "requires_biometric": True,
                     "preview": f"إنشاء موعد '{params.title}' ودعوة {len(params.attendees)} مدعو",
                 }
@@ -303,41 +348,9 @@ class CalendarCreateTool(BaseTool):
                 return res
 
         # بلا مدعوين: يُنشأ الموعد مباشرة في التقويم السحابي (إن رُبط) والمحلي (Tier 1)
-        async def _create_direct(s: AsyncSession) -> dict[str, Any]:
-            from app.db.models import Device
-
-            cloud_res = await _create_cloud_calendar_event(s, params)
-            event_id = f"cal_{secrets.token_hex(6)}"
-            now_iso = datetime.now(UTC).isoformat()
-            ext_id = cloud_res[1] if cloud_res else f"ext_{secrets.token_hex(6)}"
-            valid_dev_id = device_id if (device_id and await s.get(Device, device_id)) else None
-            event = Event(
-                id=event_id,
-                device_id=valid_dev_id,
-                source="calendar",
-                external_id=ext_id,
-                thread_key=f"calendar:{event_id}",
-                sender_name="المستخدم",
-                content=params.title,
-                reply_capable=0,
-                occurred_at=params.start_time,
-                received_at=now_iso,
-            )
-            s.add(event)
-            await s.flush()
-            return {
-                "event_id": event.id,
-                "cloud_provider": cloud_res[0] if cloud_res else "local",
-                "cloud_event_id": cloud_res[1] if cloud_res else None,
-                "title": params.title,
-                "start_time": params.start_time,
-                "end_time": params.end_time,
-                "status": "created",
-            }
-
         if session:
-            return await _create_direct(session)
+            return await persist_calendar_event(session, device_id, params)
         async with async_session_factory() as sess:
-            res = await _create_direct(sess)
+            res = await persist_calendar_event(sess, device_id, params)
             await sess.commit()
             return res

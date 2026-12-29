@@ -24,6 +24,7 @@ from app.tools.calendar import (
     CalendarListArgs,
     CalendarListTool,
 )
+from app.version import APP_VERSION
 
 
 def test_provider_catalog_has_cloud_gateways_and_clis() -> None:
@@ -100,7 +101,7 @@ async def test_web_catalog_discover_and_system_doctor_endpoints() -> None:
             r_doc = await client.get("/v1/system/doctor")
             assert r_doc.status_code == 200
             doc = r_doc.json()
-            assert doc["version"] == "4.0.0"
+            assert doc["version"] == APP_VERSION
             assert doc["overall"] in ("ok", "warn", "error")
             check_ids = {c["id"] for c in doc["checks"]}
             assert {"database", "llm", "whatsapp"}.issubset(check_ids)

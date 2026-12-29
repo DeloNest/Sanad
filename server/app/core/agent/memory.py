@@ -81,27 +81,59 @@ async def search_memories(
     fts_query = " OR ".join([f'"{token}"*' for token in clean_tokens[:12]])
 
     async def _search(s: AsyncSession) -> list[dict[str, str]]:
-        sql = text(
-            """
-            SELECT m.id, m.category, m.content, m.created_at
-            FROM memories_fts f
-            JOIN memories m ON m.rowid = f.rowid
-            WHERE memories_fts MATCH :q
-            ORDER BY m.created_at DESC
-            LIMIT :limit
-            """
-        )
-        res = await s.execute(sql, {"q": fts_query, "limit": limit})
-        rows = res.fetchall()
-        return [
-            {
-                "id": r.id,
-                "category": r.category,
-                "content": r.content,
-                "created_at": r.created_at,
-            }
-            for r in rows
-        ]
+        from app.core.rag.store import compute_local_embedding, cosine_similarity
+
+        results: list[dict[str, str]] = []
+        seen_ids: set[str] = set()
+        if fts_query:
+            sql = text(
+                """
+                SELECT m.id, m.category, m.content, m.created_at
+                FROM memories_fts f
+                JOIN memories m ON m.rowid = f.rowid
+                WHERE memories_fts MATCH :q
+                ORDER BY m.created_at DESC
+                LIMIT :limit
+                """
+            )
+            res = await s.execute(sql, {"q": fts_query, "limit": limit})
+            for r in res.fetchall():
+                seen_ids.add(r.id)
+                results.append(
+                    {
+                        "id": r.id,
+                        "category": r.category,
+                        "content": r.content,
+                        "created_at": r.created_at,
+                    }
+                )
+
+        # إذا أعاد FTS5 نتائج أقل من المطلوب نعيد الترتيب الدلالي بالمتجهات المحلية لالتقاط الصياغات المرادفة
+        if len(results) < limit:
+            q_vec = compute_local_embedding(query)
+            recent_rows = (
+                (await s.execute(select(Memory).order_by(Memory.created_at.desc()).limit(100)))
+                .scalars()
+                .all()
+            )
+            scored: list[tuple[float, Memory]] = []
+            for mem in recent_rows:
+                if mem.id in seen_ids:
+                    continue
+                sim = cosine_similarity(q_vec, compute_local_embedding(mem.content))
+                if sim >= 0.22:
+                    scored.append((sim, mem))
+            scored.sort(key=lambda pair: pair[0], reverse=True)
+            for _, mem in scored[: limit - len(results)]:
+                results.append(
+                    {
+                        "id": mem.id,
+                        "category": mem.category,
+                        "content": mem.content,
+                        "created_at": mem.created_at,
+                    }
+                )
+        return results
 
     if session:
         return await _search(session)

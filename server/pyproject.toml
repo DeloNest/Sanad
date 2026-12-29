@@ -1,6 +1,6 @@
 [project]
 name = "sanad-server"
-version = "0.1.0"
+version = "5.0.0"
 description = "خادم السكرتير الشخصي الذكي (Sanad AI Secretary Server)"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -28,6 +28,7 @@ dependencies = [
     "python-pptx>=1.0.2",
     "webauthn>=3.1.0",
     "playwright>=1.66.0,<1.67.0",
+    "pypdf>=5.0.0",
 ]
 
 [dependency-groups]

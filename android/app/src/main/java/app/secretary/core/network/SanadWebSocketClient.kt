@@ -16,8 +16,10 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -142,22 +144,60 @@ class SanadWebSocketClient(
             return
         }
 
-        val wsUrl = if (cleanBase.startsWith("https://")) {
+        val wsBase = if (cleanBase.startsWith("https://")) {
             cleanBase.replaceFirst("https://", "wss://")
         } else if (cleanBase.startsWith("http://")) {
             cleanBase.replaceFirst("http://", "ws://")
         } else {
             "ws://$cleanBase"
-        } + "/v1/ws?token=$token"
-
-        val request = try {
-            Request.Builder().url(wsUrl).build()
-        } catch (e: Exception) {
-            Log.e(TAG, "Invalid WebSocket URL: $wsUrl", e)
-            _connectionStatus.value = ConnectionStatus.DISCONNECTED
-            return
         }
-        webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
+
+        coroutineScope.launch {
+            val wsUrl = resolveWebSocketUrl(cleanBase, wsBase)
+            if (manualDisconnect) {
+                _connectionStatus.value = ConnectionStatus.DISCONNECTED
+                return@launch
+            }
+            val request = try {
+                Request.Builder().url(wsUrl).build()
+            } catch (e: Exception) {
+                Log.e(TAG, "Invalid WebSocket URL: $wsUrl", e)
+                _connectionStatus.value = ConnectionStatus.DISCONNECTED
+                return@launch
+            }
+            webSocket = okHttpClient.newWebSocket(request, createWebSocketListener())
+        }
+    }
+
+    private fun resolveWebSocketUrl(httpBase: String, wsBase: String): String {
+        val baseUrl = if (httpBase.startsWith("http://") || httpBase.startsWith("https://")) httpBase else "http://$httpBase"
+        val ticket = fetchWsTicket(baseUrl)
+        return if (!ticket.isNullOrBlank()) {
+            "$wsBase/v1/ws?ticket=$ticket"
+        } else {
+            "$wsBase/v1/ws?token=$token"
+        }
+    }
+
+    private fun fetchWsTicket(httpBase: String): String? {
+        return try {
+            val req = Request.Builder()
+                .url("$httpBase/v1/auth/ws-ticket")
+                .header("Authorization", "Bearer $token")
+                .post("{}".toRequestBody("application/json".toMediaType()))
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val body = resp.body?.string() ?: return null
+                JSONObject(body).optString("ticket").takeIf { it.isNotBlank() }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "WS ticket unavailable, falling back to token query param: ${e.message}")
+            null
+        }
+    }
+
+    private fun createWebSocketListener(): WebSocketListener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 Log.i(TAG, "WebSocket connected successfully")
                 reconnectAttempt = 0
@@ -212,8 +252,7 @@ class SanadWebSocketClient(
                     scheduleReconnect()
                 }
             }
-        })
-    }
+        }
 
     private fun refreshAndReconnect() {
         if (manualDisconnect) return

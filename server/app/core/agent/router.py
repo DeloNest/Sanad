@@ -212,6 +212,19 @@ _CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
         "اخبار الوظايف",
         "اخبار الوظائف",
     ),
+    "mcp": (
+        "mcp",
+        "notion",
+        "نوشن",
+        "github",
+        "قيتهاب",
+        "obsidian",
+        "اوبسيديان",
+        "home assistant",
+        "اضافه",
+        "اداه خارجيه",
+        "خادم",
+    ),
 }
 
 
@@ -227,8 +240,15 @@ ALL_TOOL_CATEGORIES: frozenset[str] = frozenset(
         "email",
         "browser",
         "jobs",
+        "mcp",
     }
 )
+
+
+_NORMALIZED_CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
+    cat: tuple(normalize_ar(kw) for kw in kws if normalize_ar(kw))
+    for cat, kws in _CATEGORY_KEYWORDS.items()
+}
 
 
 def route_request(
@@ -236,7 +256,7 @@ def route_request(
     has_attachments: bool = False,
     trigger_event_id: str | None = None,
 ) -> RoutingDecision:
-    """منح الوكيل وعياً وأدوات سند الكاملة ليفهم نية المستخدم بطبيعتها بدون الاعتماد على قائمة كلمات جامدة."""
+    """توجيه ذكي وهجين لاختيار فئات الأدوات المطلوبة فقط (تقليص استهلاك الـ Tokens مع أمان التراجع الكامل)."""
     if trigger_event_id:
         return RoutingDecision(
             categories={"inbox", "reply", "browser"},
@@ -246,7 +266,7 @@ def route_request(
 
     norm = normalize_ar(user_message)
 
-    # فقط التحيات العابرة البحتة (مثل: هلا / السلام عليكم / شكراً) تذهب للنموذج السريع بلا أدوات
+    # 1. التحيات العابرة البحتة تذهب للنموذج السريع بلا أدوات ولا بحث ذاكرة
     if not has_attachments and len(norm) <= 30 and _GREETING_RE.match(norm):
         return RoutingDecision(
             categories=set(),
@@ -254,9 +274,37 @@ def route_request(
             needs_memory_search=False,
         )
 
-    # في كل طلب فعلي: الوكيل هو عقل سند بالكامل ويمتلك كل قدرات سند (البريد، المتصفح، الوارد، الردود، المهام، الملفات، الوظائف، الذاكرة)
+    # 2. مطابقة ذكية لفئات الأدوات مع ربط المجالات المتكاملة
+    matched: set[str] = set()
+    for category, keywords in _NORMALIZED_CATEGORY_KEYWORDS.items():
+        if any(kw in norm for kw in keywords):
+            matched.add(category)
+
+    if has_attachments:
+        matched.update({"documents", "memory"})
+
+    # 3. تراجع آمن إلى كافة الأدوات للطلبات العامة أو الغامضة غير المطابقة لكلمات مفتاحية
+    if not matched:
+        return RoutingDecision(
+            categories=set(ALL_TOOL_CATEGORIES),
+            profile="reasoner",
+            needs_memory_search=True,
+        )
+
+    # 4. ربط المجالات المتكاملة (Domain Coupling) حتى لا تُحرم المهمة من أداة مكملة
+    if "inbox" in matched:
+        matched.update({"reply", "browser"})
+    if "reply" in matched:
+        matched.update({"inbox", "browser"})
+    if "email" in matched:
+        matched.add("browser")
+    if "jobs" in matched:
+        matched.update({"browser", "documents"})
+    if "briefing" in matched:
+        matched.update({"inbox", "calendar"})
+
     return RoutingDecision(
-        categories=set(ALL_TOOL_CATEGORIES),
+        categories=matched,
         profile="reasoner",
         needs_memory_search=True,
     )

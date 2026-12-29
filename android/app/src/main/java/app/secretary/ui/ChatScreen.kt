@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -57,12 +59,11 @@ import app.secretary.core.network.FileUploadManager
 import app.secretary.core.network.SanadWebSocketClient
 import app.secretary.core.network.ServerWsEvent
 import app.secretary.core.network.UploadedFileMeta
+import app.secretary.ui.theme.LocalSanadSemanticColors
 import app.secretary.ui.theme.SanadSansFontFamily
-import app.secretary.ui.theme.StatusCritical
-import app.secretary.ui.theme.StatusSuccess
-import app.secretary.ui.theme.StatusWarning
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.util.Locale
 import java.util.UUID
 
 sealed interface ChatItem {
@@ -130,6 +131,9 @@ private val TOOL_STAGE_LABELS = mapOf(
     "propose_reply" to "جاري تجهيز مسودة الرد...",
     "generate_document" to "جاري إنشاء المستند...",
     "schedule_routine" to "جاري جدولة الروتين التلقائي...",
+    "search_knowledge" to "جاري البحث في قاعدة المعرفة...",
+    "mcp_list_tools" to "جاري استكشاف أدوات MCP...",
+    "mcp_invoke_tool" to "جاري تشغيل أداة MCP...",
     "remember" to "جاري الحفظ في الذاكرة..."
 )
 
@@ -140,6 +144,10 @@ fun ChatScreen(
     onNewChat: () -> Unit,
     isNotificationAccessGranted: Boolean,
     onOpenNotificationSettings: () -> Unit,
+    pendingSharedText: String? = null,
+    onSharedTextConsumed: () -> Unit = {},
+    pendingSharedUri: Uri? = null,
+    onSharedUriConsumed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -156,6 +164,21 @@ fun ChatScreen(
     var streamingText by remember { mutableStateOf("") }
     var activeTaskId by remember { mutableStateOf<String?>(null) }
     var skipNextHistoryReloadForId by remember { mutableStateOf<String?>(null) }
+    var speakingMsgId by remember { mutableStateOf<String?>(null) }
+    val ttsHolder = remember { arrayOfNulls<TextToSpeech>(1) }
+    DisposableEffect(context) {
+        val tts = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                ttsHolder[0]?.language = Locale("ar", "SA")
+            }
+        }
+        ttsHolder[0] = tts
+        onDispose {
+            ttsHolder[0]?.stop()
+            ttsHolder[0]?.shutdown()
+            ttsHolder[0] = null
+        }
+    }
 
     val isBusy = agentStageText != null || streamingText.isNotEmpty()
 
@@ -223,6 +246,32 @@ fun ChatScreen(
                 }
             }
         }
+    }
+
+    LaunchedEffect(pendingSharedText) {
+        if (!pendingSharedText.isNullOrBlank()) {
+            inputText = if (inputText.isBlank()) pendingSharedText else "$inputText\n$pendingSharedText"
+            onSharedTextConsumed()
+        }
+    }
+
+    LaunchedEffect(pendingSharedUri, wsClient) {
+        val uri = pendingSharedUri ?: return@LaunchedEffect
+        isUploadingFile = true
+        val res = FileUploadManager.uploadFile(
+            context = context,
+            serverUrl = wsClient.serverUrl,
+            token = wsClient.token,
+            uri = uri
+        )
+        isUploadingFile = false
+        res.onSuccess { meta ->
+            pendingAttachment = meta
+            Toast.makeText(context, "تم تجهيز الملف المشارك: ${meta.filename}", Toast.LENGTH_SHORT).show()
+        }.onFailure { err ->
+            Toast.makeText(context, "تعذر رفع الملف المشارك: ${err.message}", Toast.LENGTH_LONG).show()
+        }
+        onSharedUriConsumed()
     }
 
     LaunchedEffect(chatItems.size, streamingText.length) {
@@ -461,10 +510,11 @@ fun ChatScreen(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
+                val semantics = LocalSanadSemanticColors.current
                 val dotColor = when (connectionStatus) {
-                    ConnectionStatus.CONNECTED -> StatusSuccess
-                    ConnectionStatus.CONNECTING -> StatusWarning
-                    ConnectionStatus.DISCONNECTED -> StatusCritical
+                    ConnectionStatus.CONNECTED -> semantics.success
+                    ConnectionStatus.CONNECTING -> semantics.warning
+                    ConnectionStatus.DISCONNECTED -> semantics.critical
                 }
                 Box(
                     modifier = Modifier
@@ -577,6 +627,7 @@ fun ChatScreen(
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                         val starters = listOf(
+                            "الإيجاز اليومي" to "عطني إيجاز اليوم المختصر: الرسائل، البريد، والمواعيد",
                             "ملخص آخر الرسائل والإيميلات" to "وش آخر الرسائل المهمة في واتساب والبريد اليوم؟",
                             "مواعيد اليوم والتقويم" to "وش مواعيدي المجدولة خلال الأيام القادمة؟",
                             "بحث سريع في الويب" to "عطني ملخص أهم أخبار التقنية اليوم باختصار"
@@ -670,6 +721,42 @@ fun ChatScreen(
                                         Spacer(Modifier.width(4.dp))
                                         Text(
                                             text = "نسخ",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                    TextButton(
+                                        onClick = {
+                                            val tts = ttsHolder[0] ?: return@TextButton
+                                            if (speakingMsgId == item.id) {
+                                                tts.stop()
+                                                speakingMsgId = null
+                                            } else {
+                                                val clean = parsed.cleanText
+                                                    .replace(Regex("[#*`_~>\\[\\]()]"), " ")
+                                                    .replace(Regex("\\s+"), " ")
+                                                    .trim()
+                                                if (clean.isNotEmpty()) {
+                                                    val isAr = clean.any { it in '\u0600'..'\u06FF' }
+                                                    tts.language = if (isAr) Locale("ar", "SA") else Locale.US
+                                                    speakingMsgId = item.id
+                                                    tts.speak(clean.take(1200), TextToSpeech.QUEUE_FLUSH, null, item.id)
+                                                }
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (speakingMsgId == item.id) Icons.Default.Stop else Icons.Default.VolumeUp,
+                                            contentDescription = if (speakingMsgId == item.id) "إيقاف" else "استماع",
+                                            modifier = Modifier.size(13.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (speakingMsgId == item.id) "إيقاف" else "استماع",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -919,7 +1006,7 @@ fun ChatScreen(
                             Icon(
                                 imageVector = if (isRecording) Icons.Default.Stop else Icons.Default.Mic,
                                 contentDescription = if (isRecording) "إيقاف التسجيل" else "إملاء صوتي",
-                                tint = if (isRecording) StatusCritical else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (isRecording) LocalSanadSemanticColors.current.critical else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(19.dp)
                             )
                         }

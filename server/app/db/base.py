@@ -38,6 +38,15 @@ FTS5_INIT_STATEMENTS = (
     )
     """,
     """
+    CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
+        content_norm,
+        source_norm,
+        content='',
+        contentless_delete=1,
+        tokenize='unicode61 remove_diacritics 2'
+    )
+    """,
+    """
     CREATE TRIGGER IF NOT EXISTS events_ad AFTER DELETE ON events BEGIN
         DELETE FROM events_fts WHERE rowid = old.rowid;
     END
@@ -45,6 +54,11 @@ FTS5_INIT_STATEMENTS = (
     """
     CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
         DELETE FROM memories_fts WHERE rowid = old.rowid;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS knowledge_ad AFTER DELETE ON knowledge_chunks BEGIN
+        DELETE FROM knowledge_fts WHERE rowid = old.rowid;
     END
     """,
 )

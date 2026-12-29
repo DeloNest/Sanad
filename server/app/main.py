@@ -6,6 +6,8 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI
+from starlette.requests import Request
+from starlette.responses import Response
 
 from app.api.audio import router as audio_router
 from app.api.auth import router as auth_router
@@ -20,6 +22,8 @@ from app.api.health import router as health_router
 from app.api.ingest import router as ingest_router
 from app.api.integrations import router as integrations_router
 from app.api.jobs import router as jobs_router
+from app.api.knowledge import router as knowledge_router
+from app.api.mcp import router as mcp_router
 from app.api.oauth_connect import router as oauth_router
 from app.api.pairing import router as pairing_router
 from app.api.policies import router as policies_router
@@ -36,6 +40,7 @@ from app.core.queue.manager import task_queue
 from app.core.safety.logging_filter import configure_logging, logger
 from app.core.ws.dispatcher import dispatcher
 from app.db.base import init_db
+from app.version import APP_VERSION
 from app.web.router import router as web_router
 
 
@@ -143,10 +148,36 @@ def create_app() -> FastAPI:
     """مصنع تطبيق FastAPI لنواة سند الموحدة."""
     app = FastAPI(
         title="Sanad AI Assistant Core API",
-        version="3.2.0",
+        version=APP_VERSION,
         description="النواة الموحدة للمساعد الشخصي الذكي ذاتي الاستضافة (سند)",
         lifespan=lifespan,
     )
+
+    @app.middleware("http")
+    async def security_headers_middleware(request: Request, call_next: Any) -> Response:
+        response: Response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault(
+            "Permissions-Policy",
+            "geolocation=(), payment=(), usb=(), microphone=(self), camera=(self)",
+        )
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; "
+            "font-src 'self' data:; connect-src 'self' ws: wss:; "
+            "frame-ancestors 'none'; base-uri 'self'",
+        )
+        if (
+            request.url.scheme == "https"
+            or request.headers.get("x-forwarded-proto", "").lower() == "https"
+        ):
+            response.headers.setdefault(
+                "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+            )
+        return response
 
     app.include_router(health_router)
     app.include_router(pairing_router)
@@ -164,6 +195,8 @@ def create_app() -> FastAPI:
     app.include_router(browser_router)
     app.include_router(channels_router)
     app.include_router(integrations_router)
+    app.include_router(knowledge_router)
+    app.include_router(mcp_router)
     app.include_router(setup_router)
     app.include_router(briefings_router)
     app.include_router(audio_router)

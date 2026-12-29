@@ -39,6 +39,10 @@ jobs:
         working-directory: server
         run: uv run pytest
 
+      - name: Run Automated Agent Evals
+        working-directory: server
+        run: uv run python eval/run_eval.py
+
   android-build-check:
     runs-on: ubuntu-latest
     steps:
@@ -54,9 +58,9 @@ jobs:
       - name: Make Gradle Wrapper Executable
         run: chmod +x android/gradlew
 
-      - name: Check Android Compilation
+      - name: Check Android Compilation and Unit Tests
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
 
   web-build-check:
     runs-on: ubuntu-latest

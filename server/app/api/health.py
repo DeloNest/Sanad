@@ -16,11 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.security import require_web_auth
 from app.db.base import get_db_session
+from app.version import APP_VERSION as APP_VERSION
 
 router = APIRouter(tags=["health"])
 
 
-APP_VERSION = "4.0.0"
 GITHUB_REPO = "DeloNest/Sanad"
 
 

@@ -47,6 +47,8 @@ class Settings(BaseSettings):
 
     # أسرار كقيم مباشرة للبيئات المحلية والاختبار
     jwt_signing_key: str = Field(default="", alias="JWT_SIGNING_KEY")
+    # اسم قديم مهجور (متوافق مع ملفات .env السابقة دون تأثير — المفتاح الفعلي هو EC P-256 PEM في JWT_SIGNING_KEY أو /data/.jwt_signing_key.pem)
+    jwt_secret: str = Field(default="", alias="JWT_SECRET")
     enc_key: str = Field(default="", alias="ENC_KEY")
     pepper: str = Field(default="sanad_default_pepper_for_test", alias="PEPPER")
 

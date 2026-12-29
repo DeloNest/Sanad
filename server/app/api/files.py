@@ -29,6 +29,8 @@ class FileUploadResponse(BaseModel):
     size_bytes: int
     mime_type: str
     extracted_text: str | None = None
+    indexed_chunks: int = 0
+    is_image: bool = False
     created_at: str
 
 
@@ -66,7 +68,8 @@ async def upload_file(
 
     mime_type = file.content_type or "application/octet-stream"
 
-    # استخراج النص المبدئي من الملفات النصية وملفات Office (docx / xlsx / pptx)
+    # استخراج النص المبدئي من الملفات النصية وPDF وملفات Office (docx / xlsx / pptx)
+    max_extract_chars = 24000
     extracted_text: str | None = None
     lower_name = safe_filename.lower()
     if any(
@@ -89,7 +92,31 @@ async def upload_file(
     ):
         try:
             decoded = content.decode("utf-8", errors="ignore")
-            extracted_text = decoded[:8000]
+            extracted_text = decoded[:max_extract_chars]
+        except Exception:
+            pass
+    elif mime_type == "application/pdf" or lower_name.endswith(".pdf"):
+        try:
+            import io
+
+            from pypdf import PdfReader
+
+            reader = PdfReader(io.BytesIO(content))
+            if getattr(reader, "is_encrypted", False):
+                extracted_text = "[ملف PDF محمي بكلمة مرور — تعذر استخراج النص تلقائياً]"
+            else:
+                pdf_parts: list[str] = []
+                total_len = 0
+                for page_idx, page in enumerate(reader.pages[:80], start=1):
+                    page_txt = (page.extract_text() or "").strip()
+                    if page_txt:
+                        chunk = f"[صفحة {page_idx}]\n{page_txt}"
+                        pdf_parts.append(chunk)
+                        total_len += len(chunk)
+                        if total_len >= max_extract_chars:
+                            break
+                if pdf_parts:
+                    extracted_text = "\n\n".join(pdf_parts)[:max_extract_chars]
         except Exception:
             pass
     elif lower_name.endswith(".docx"):
@@ -99,7 +126,9 @@ async def upload_file(
             from docx import Document
 
             doc = Document(io.BytesIO(content))
-            extracted_text = "\n".join(p.text for p in doc.paragraphs if p.text.strip())[:8000]
+            extracted_text = "\n".join(p.text for p in doc.paragraphs if p.text.strip())[
+                :max_extract_chars
+            ]
         except Exception:
             pass
     elif lower_name.endswith(".xlsx"):
@@ -110,12 +139,12 @@ async def upload_file(
 
             wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
             rows_txt: list[str] = []
-            for ws in wb.worksheets[:3]:
-                for row in ws.iter_rows(max_row=60, values_only=True):
+            for ws in wb.worksheets[:5]:
+                for row in ws.iter_rows(max_row=120, values_only=True):
                     vals = [str(v) for v in row if v is not None]
                     if vals:
                         rows_txt.append(" | ".join(vals))
-            extracted_text = "\n".join(rows_txt)[:8000]
+            extracted_text = "\n".join(rows_txt)[:max_extract_chars]
         except Exception:
             pass
     elif lower_name.endswith(".pptx"):
@@ -130,7 +159,7 @@ async def upload_file(
                 for shape in slide.shapes:
                     if hasattr(shape, "text") and shape.text.strip():
                         slides_txt.append(shape.text.strip())
-            extracted_text = "\n".join(slides_txt)[:8000]
+            extracted_text = "\n".join(slides_txt)[:max_extract_chars]
         except Exception:
             pass
 
@@ -149,6 +178,26 @@ async def upload_file(
         expires_at=expires_iso,
     )
     session.add(db_file)
+    await session.flush()
+
+    indexed_chunks = 0
+    is_image = mime_type.startswith("image/") or lower_name.endswith(
+        (".png", ".jpg", ".jpeg", ".webp", ".gif")
+    )
+    if extracted_text and not extracted_text.startswith("[ملف PDF محمي"):
+        try:
+            from app.core.rag.store import index_document
+
+            indexed_chunks = await index_document(
+                session=session,
+                file_id=file_id,
+                source_name=raw_filename,
+                raw_text=extracted_text,
+                workspace="general",
+            )
+        except Exception:  # noqa: BLE001
+            indexed_chunks = 0
+
     await session.commit()
 
     return FileUploadResponse(
@@ -157,6 +206,8 @@ async def upload_file(
         size_bytes=size_bytes,
         mime_type=mime_type,
         extracted_text=extracted_text,
+        indexed_chunks=indexed_chunks,
+        is_image=is_image,
         created_at=now_iso,
     )
 

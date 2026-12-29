@@ -471,3 +471,60 @@ async def decide_skill(
     )
     await session.commit()
     return {"id": skill.id, "status": skill.status}
+
+
+class SearchConfigRequest(BaseModel):
+    searxng_url: str = Field(default="", max_length=300)
+    tavily_api_key: str | None = None
+    brave_api_key: str | None = None
+
+
+@router.get("/search-config")
+async def get_search_config(
+    _actor: str = Depends(require_web_auth),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    from app.core.safety.sandbox import SecretVault
+    from app.db.models import Setting
+
+    row = await session.scalar(select(Setting).where(Setting.key == "search_config"))
+    cfg = json.loads(row.value_json) if (row and row.value_json) else {}
+    return {
+        "searxng_url": str(cfg.get("searxng_url") or ""),
+        "has_tavily_key": bool(await SecretVault.get_secret(session, "search.tavily_api_key")),
+        "has_brave_key": bool(await SecretVault.get_secret(session, "search.brave_api_key")),
+    }
+
+
+@router.post("/search-config")
+async def update_search_config(
+    req: SearchConfigRequest,
+    actor: str = Depends(require_web_auth),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    from app.core.safety.sandbox import SecretVault, validate_outbound_url_async
+    from app.db.models import Setting
+
+    clean_url = req.searxng_url.strip()
+    if clean_url:
+        ok, reason = await validate_outbound_url_async(clean_url, allow_local_llm=True)
+        if not ok:
+            raise HTTPException(status_code=403, detail=reason)
+
+    now_iso = datetime.now(UTC).isoformat()
+    raw = json.dumps({"searxng_url": clean_url}, ensure_ascii=False)
+    row = await session.scalar(select(Setting).where(Setting.key == "search_config"))
+    if row:
+        row.value_json = raw
+        row.updated_at = now_iso
+    else:
+        session.add(Setting(key="search_config", value_json=raw, updated_at=now_iso))
+
+    if req.tavily_api_key and req.tavily_api_key.strip():
+        await SecretVault.set_secret(session, "search.tavily_api_key", req.tavily_api_key.strip())
+    if req.brave_api_key and req.brave_api_key.strip():
+        await SecretVault.set_secret(session, "search.brave_api_key", req.brave_api_key.strip())
+
+    await append_audit_log(session=session, actor=actor, event="search_config_updated")
+    await session.commit()
+    return {"ok": True, "searxng_url": clean_url}
