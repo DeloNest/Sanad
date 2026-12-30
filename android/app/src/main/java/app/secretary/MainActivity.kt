@@ -69,7 +69,11 @@ import app.secretary.ui.ConversationsDrawerSection
 import app.secretary.ui.HostAdminScreen
 import app.secretary.ui.PoliciesScreen
 import app.secretary.ui.SettingsScreen
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import app.secretary.ui.theme.LocalSanadGlassChrome
 import app.secretary.ui.theme.SanadFontChoice
+import app.secretary.ui.theme.SanadGlassStyle
 import app.secretary.ui.theme.SanadTheme
 import app.secretary.ui.theme.SanadThemeMode
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -144,15 +148,32 @@ class MainActivity : FragmentActivity() {
                 }
                 mutableStateOf(initial)
             }
+            var glassStyle by remember {
+                mutableStateOf(SanadGlassStyle.fromPref(themePrefs.getString("glass_style", null)))
+            }
             var fontChoice by remember {
                 mutableStateOf(SanadFontChoice.fromPref(themePrefs.getString("font_choice", null)))
             }
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                SanadTheme(themeMode = themeMode, fontChoice = fontChoice) {
+                SanadTheme(themeMode = themeMode, glassStyle = glassStyle, fontChoice = fontChoice) {
+                    val glassChrome = LocalSanadGlassChrome.current
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        glassChrome.ambientStart,
+                                        glassChrome.ambientMid,
+                                        glassChrome.ambientEnd
+                                    )
+                                )
+                            )
+                    ) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
-                        color = MaterialTheme.colorScheme.background
+                        color = Color.Transparent
                     ) {
                         val bioPrefs = remember { getSharedPreferences("sanad_security_prefs", MODE_PRIVATE) }
                         var isBioUnlocked by remember { mutableStateOf(!bioPrefs.getBoolean("biometric_lock", false)) }
@@ -291,7 +312,7 @@ class MainActivity : FragmentActivity() {
 
                                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 NavigationDrawerItem(
-                                                    label = { Text("التطبيقات والإشعارات", style = MaterialTheme.typography.bodyMedium) },
+                                                    label = { Text("التطبيقات والربط", style = MaterialTheme.typography.bodyMedium) },
                                                     selected = selectedTab == 1,
                                                     onClick = {
                                                         selectedTab = 1
@@ -328,7 +349,7 @@ class MainActivity : FragmentActivity() {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(MaterialTheme.colorScheme.background)
+                                        .background(Color.Transparent)
                                         .navigationBarsPadding()
                                         .imePadding()
                                 ) {
@@ -355,14 +376,18 @@ class MainActivity : FragmentActivity() {
                                             isNotificationAccessGranted = isNotificationAccessGranted,
                                             isDarkTheme = themeMode != SanadThemeMode.LIGHT,
                                             themeMode = themeMode,
+                                            glassStyle = glassStyle,
                                             fontChoice = fontChoice,
                                             onBack = { selectedTab = 0 },
                                             onToggleDarkTheme = { enabled ->
                                                 val next = if (enabled) SanadThemeMode.DARK else SanadThemeMode.LIGHT
+                                                val nextStyle = if (enabled) SanadGlassStyle.VISION else SanadGlassStyle.LIGHT
                                                 themeMode = next
+                                                glassStyle = nextStyle
                                                 themePrefs.edit()
                                                     .putBoolean("dark_theme", enabled)
                                                     .putString("theme_mode", next.prefValue)
+                                                    .putString("glass_style", nextStyle.prefValue)
                                                     .apply()
                                             },
                                             onSelectThemeMode = { next ->
@@ -370,6 +395,15 @@ class MainActivity : FragmentActivity() {
                                                 themePrefs.edit()
                                                     .putString("theme_mode", next.prefValue)
                                                     .putBoolean("dark_theme", next != SanadThemeMode.LIGHT)
+                                                    .apply()
+                                            },
+                                            onSelectGlassStyle = { nextStyle ->
+                                                glassStyle = nextStyle
+                                                themeMode = if (nextStyle == SanadGlassStyle.LIGHT) SanadThemeMode.LIGHT else SanadThemeMode.DARK
+                                                themePrefs.edit()
+                                                    .putString("glass_style", nextStyle.prefValue)
+                                                    .putString("theme_mode", themeMode.prefValue)
+                                                    .putBoolean("dark_theme", nextStyle != SanadGlassStyle.LIGHT)
                                                     .apply()
                                             },
                                             onSelectFontChoice = { next ->
@@ -395,12 +429,12 @@ class MainActivity : FragmentActivity() {
                             }
                         } else {
                             PairingScreen(
-                                savedServerUrl = SessionManager.getServerUrl(this),
+                                savedServerUrl = SessionManager.getServerUrl(this@MainActivity),
                                 isBusy = isPairingBusy,
                                 errorMessage = pairingErrorMsg,
                                 onPair = { serverUrl, code -> performPairing(serverUrl, code) },
                                 onOpenSpikes = {
-                                    runCatching { startActivity(Intent(this, SpikeActivity::class.java)) }
+                                    runCatching { startActivity(Intent(this@MainActivity, SpikeActivity::class.java)) }
                                 }
                             )
                         }
@@ -457,6 +491,7 @@ class MainActivity : FragmentActivity() {
                                 }
                             )
                         }
+                    }
                     }
                 }
             }

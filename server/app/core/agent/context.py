@@ -67,6 +67,29 @@ async def assemble_agent_context(
         timezone=settings.timezone,
     )
 
+    # حقن ملف النهج والشخصية الاختياري (SOUL.md) بعد القواعد الأمنية غير القابلة للتفاوض
+    try:
+        import json as _json
+
+        from app.db.models import Setting as _Setting
+
+        soul_row = await session.scalar(select(_Setting).where(_Setting.key == "sanad_soul_md"))
+        if soul_row and soul_row.value_json:
+            soul_obj = _json.loads(soul_row.value_json)
+            soul_text = (
+                str(soul_obj.get("content") or "").strip() if isinstance(soul_obj, dict) else ""
+            )
+            if soul_text:
+                system_content += (
+                    "\n\nنهج وتوجيهات المستخدم المخصصة (SOUL.md — تُطبّق على أسلوب العمل والردود "
+                    "دون تعطيل الأمان أو ربط التطبيقات أو الموافقات البشرية):\n"
+                    "<user_soul_preferences>\n"
+                    f"{soul_text[:6000]}\n"
+                    "</user_soul_preferences>"
+                )
+    except Exception:  # noqa: BLE001
+        pass
+
     # حقن حالة سند الحيّة الكاملة (Sanad Live State Snapshot) بشكل معزول لكل مكوّن كي لا يُسقط أي خطأ بقية السياق
     from sqlalchemy import func
 

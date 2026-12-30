@@ -28,7 +28,7 @@ Full privacy and local ownership combined with calm, human-approved execution ac
 
 - External actions require explicit inline approval (Approve / Edit / Reject) tied to recipient and payload.
 - Secrets are encrypted at rest and never injected into LLM prompts.
-- Visual theme is pinned to the "Zen Inspired" tweakcn palette (`cmlm03etv000204lh15608kec`) with `Inter`, `IBM Plex Sans Arabic`, `JetBrains Mono`, and `Playfair Display`.
+- Visual theme is pinned to the "Zen Inspired" tweakcn palette (`cmlm03etv000204lh15608kec`) with `Cairo` (primary Arabic), `Inter`, `IBM Plex Sans Arabic` (optional), `JetBrains Mono`, and `Playfair Display`.
 - Dark mode is default with a quiet Light/Dark switcher on both Web and Android.
 - Official third-party brand mark colors (Google, Microsoft, WhatsApp, DeepSeek, etc.) stay inside their logos only; all app chrome strictly uses theme tokens.
 

@@ -103,6 +103,7 @@ class SetupPreferencesRequest(BaseModel):
     web_client_sharing: bool = True
     public_url: str = Field(default="", max_length=300)
     assistant_style: str = Field(default="", max_length=500)
+    soul_md: str = Field(default="", max_length=12000)
 
 
 @router.get("/v1/setup/status")
@@ -282,6 +283,9 @@ async def save_setup_preferences(
             source="setup_wizard",
             session=session,
         )
+
+    if req.soul_md.strip():
+        await _set_setting_dict(session, "sanad_soul_md", {"content": req.soul_md.strip()})
 
     await append_audit_log(
         session=session,

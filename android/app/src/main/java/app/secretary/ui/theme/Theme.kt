@@ -27,13 +27,24 @@ enum class SanadThemeMode(val prefValue: String) {
     }
 }
 
+enum class SanadGlassStyle(val prefValue: String) {
+    VISION("vision"),
+    BENTO("bento"),
+    LIGHT("light");
+
+    companion object {
+        fun fromPref(value: String?): SanadGlassStyle =
+            entries.firstOrNull { it.prefValue == value } ?: VISION
+    }
+}
+
 enum class SanadFontChoice(val prefValue: String) {
     IBM_PLEX("ibm"),
     CAIRO("cairo");
 
     companion object {
         fun fromPref(value: String?): SanadFontChoice =
-            entries.firstOrNull { it.prefValue == value } ?: IBM_PLEX
+            entries.firstOrNull { it.prefValue == value } ?: CAIRO
     }
 }
 
@@ -43,6 +54,16 @@ data class SanadElevation(
     val low: Dp = 2.dp,
     val medium: Dp = 4.dp,
     val high: Dp = 6.dp
+)
+
+@Immutable
+data class SanadGlassChrome(
+    val ambientStart: Color,
+    val ambientMid: Color,
+    val ambientEnd: Color,
+    val cardFill: Color,
+    val cardBorder: Color,
+    val specularTop: Color
 )
 
 @Immutable
@@ -79,81 +100,144 @@ private val DarkSemanticColors = SanadSemanticColors(
     infoContainer = DarkStatusInfoContainer
 )
 
-val LocalSanadElevation = staticCompositionLocalOf { SanadElevation() }
-val LocalSanadSemanticColors = staticCompositionLocalOf { DarkSemanticColors }
-
-// Zen Inspired Light ColorScheme
-private val LightColorScheme = lightColorScheme(
-    primary = LightPrimary,
-    onPrimary = LightOnPrimary,
-    primaryContainer = LightPrimaryContainer,
-    onPrimaryContainer = LightOnPrimaryContainer,
-    secondary = LightSecondary,
-    onSecondary = LightOnSecondary,
-    secondaryContainer = LightSecondaryContainer,
-    onSecondaryContainer = LightOnSecondaryContainer,
-    tertiary = LightTertiary,
-    onTertiary = LightOnTertiary,
-    tertiaryContainer = LightTertiaryContainer,
-    onTertiaryContainer = LightOnTertiaryContainer,
-    background = LightBackground,
-    onBackground = LightOnBackground,
-    surface = LightSurface,
-    onSurface = LightOnSurface,
-    surfaceVariant = LightSurfaceVariant,
-    onSurfaceVariant = LightOnSurfaceVariant,
-    outline = LightOutline,
-    outlineVariant = LightOutlineVariant,
-    error = LightError,
-    onError = LightOnError,
-    errorContainer = LightErrorContainer,
-    onErrorContainer = LightOnErrorContainer
+private val VisionGlassChrome = SanadGlassChrome(
+    ambientStart = Color(0xFF2B2420),
+    ambientMid = Color(0xFF18191D),
+    ambientEnd = Color(0xFF1E2329),
+    cardFill = Color(0x14FFFFFF),
+    cardBorder = Color(0x26FFFFFF),
+    specularTop = Color(0x38FFFFFF)
 )
 
-// Zen Inspired Dark ColorScheme
-private val DarkColorScheme = darkColorScheme(
-    primary = DarkPrimary,
-    onPrimary = DarkOnPrimary,
-    primaryContainer = DarkPrimaryContainer,
-    onPrimaryContainer = DarkOnPrimaryContainer,
-    secondary = DarkSecondary,
-    onSecondary = DarkOnSecondary,
-    secondaryContainer = DarkSecondaryContainer,
-    onSecondaryContainer = DarkOnSecondaryContainer,
-    tertiary = DarkTertiary,
-    onTertiary = DarkOnTertiary,
-    tertiaryContainer = DarkTertiaryContainer,
-    onTertiaryContainer = DarkOnTertiaryContainer,
-    background = DarkBackground,
-    onBackground = DarkOnBackground,
-    surface = DarkSurface,
-    onSurface = DarkOnSurface,
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = DarkOnSurfaceVariant,
-    outline = DarkOutline,
-    outlineVariant = DarkOutlineVariant,
-    error = DarkError,
-    onError = DarkOnError,
-    errorContainer = DarkErrorContainer,
-    onErrorContainer = DarkOnErrorContainer
+private val BentoGlassChrome = SanadGlassChrome(
+    ambientStart = Color(0xFF0A1417),
+    ambientMid = Color(0xFF090B0F),
+    ambientEnd = Color(0xFF0F1A1B),
+    cardFill = Color(0xCC1B1E24),
+    cardBorder = Color(0x1FFFFFFF),
+    specularTop = Color(0x2ED6F8F0)
+)
+
+private val LightGlassChrome = SanadGlassChrome(
+    ambientStart = Color(0xFFE7F6F3),
+    ambientMid = Color(0xFFEEF2F6),
+    ambientEnd = Color(0xFFF6EDE4),
+    cardFill = Color(0xB8FFFFFF),
+    cardBorder = Color(0x180F172A),
+    specularTop = Color(0xF5FFFFFF)
+)
+
+val LocalSanadElevation = staticCompositionLocalOf { SanadElevation() }
+val LocalSanadSemanticColors = staticCompositionLocalOf { DarkSemanticColors }
+val LocalSanadGlassChrome = staticCompositionLocalOf { VisionGlassChrome }
+
+private val VisionDarkColorScheme = darkColorScheme(
+    primary = VisionDarkPrimary,
+    onPrimary = VisionDarkOnPrimary,
+    primaryContainer = VisionDarkPrimaryContainer,
+    onPrimaryContainer = VisionDarkOnPrimaryContainer,
+    secondary = VisionDarkSecondary,
+    onSecondary = VisionDarkOnSecondary,
+    secondaryContainer = VisionDarkSecondaryContainer,
+    onSecondaryContainer = VisionDarkOnSecondaryContainer,
+    tertiary = VisionDarkTertiary,
+    onTertiary = VisionDarkOnTertiary,
+    tertiaryContainer = VisionDarkTertiaryContainer,
+    onTertiaryContainer = VisionDarkOnTertiaryContainer,
+    background = VisionDarkBackground,
+    onBackground = VisionDarkOnBackground,
+    surface = VisionDarkSurface,
+    onSurface = VisionDarkOnSurface,
+    surfaceVariant = VisionDarkSurfaceVariant,
+    onSurfaceVariant = VisionDarkOnSurfaceVariant,
+    outline = VisionDarkOutline,
+    outlineVariant = VisionDarkOutlineVariant,
+    error = VisionDarkError,
+    onError = VisionDarkOnError,
+    errorContainer = VisionDarkErrorContainer,
+    onErrorContainer = VisionDarkOnErrorContainer
+)
+
+private val BentoDarkColorScheme = darkColorScheme(
+    primary = BentoDarkPrimary,
+    onPrimary = BentoDarkOnPrimary,
+    primaryContainer = BentoDarkPrimaryContainer,
+    onPrimaryContainer = BentoDarkOnPrimaryContainer,
+    secondary = BentoDarkSecondary,
+    onSecondary = BentoDarkOnSecondary,
+    secondaryContainer = BentoDarkSecondaryContainer,
+    onSecondaryContainer = BentoDarkOnSecondaryContainer,
+    tertiary = BentoDarkTertiary,
+    onTertiary = BentoDarkOnTertiary,
+    tertiaryContainer = BentoDarkTertiaryContainer,
+    onTertiaryContainer = BentoDarkOnTertiaryContainer,
+    background = BentoDarkBackground,
+    onBackground = BentoDarkOnBackground,
+    surface = BentoDarkSurface,
+    onSurface = BentoDarkOnSurface,
+    surfaceVariant = BentoDarkSurfaceVariant,
+    onSurfaceVariant = BentoDarkOnSurfaceVariant,
+    outline = BentoDarkOutline,
+    outlineVariant = BentoDarkOutlineVariant,
+    error = BentoDarkError,
+    onError = BentoDarkOnError,
+    errorContainer = BentoDarkErrorContainer,
+    onErrorContainer = BentoDarkOnErrorContainer
+)
+
+private val LightFrostColorScheme = lightColorScheme(
+    primary = LightFrostPrimary,
+    onPrimary = LightFrostOnPrimary,
+    primaryContainer = LightFrostPrimaryContainer,
+    onPrimaryContainer = LightFrostOnPrimaryContainer,
+    secondary = LightFrostSecondary,
+    onSecondary = LightFrostOnSecondary,
+    secondaryContainer = LightFrostSecondaryContainer,
+    onSecondaryContainer = LightFrostOnSecondaryContainer,
+    tertiary = LightFrostTertiary,
+    onTertiary = LightFrostOnTertiary,
+    tertiaryContainer = LightFrostTertiaryContainer,
+    onTertiaryContainer = LightFrostOnTertiaryContainer,
+    background = LightFrostBackground,
+    onBackground = LightFrostOnBackground,
+    surface = LightFrostSurface,
+    onSurface = LightFrostOnSurface,
+    surfaceVariant = LightFrostSurfaceVariant,
+    onSurfaceVariant = LightFrostOnSurfaceVariant,
+    outline = LightFrostOutline,
+    outlineVariant = LightFrostOutlineVariant,
+    error = LightFrostError,
+    onError = LightFrostOnError,
+    errorContainer = LightFrostErrorContainer,
+    onErrorContainer = LightFrostOnErrorContainer
 )
 
 @Composable
 fun SanadTheme(
     darkTheme: Boolean = true,
     themeMode: SanadThemeMode? = null,
-    fontChoice: SanadFontChoice = SanadFontChoice.IBM_PLEX,
-    // Dynamic Color disabled intentionally so Zen Inspired identity stays exact across devices
+    glassStyle: SanadGlassStyle = SanadGlassStyle.VISION,
+    fontChoice: SanadFontChoice = SanadFontChoice.CAIRO,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val resolvedDark = when (themeMode) {
-        SanadThemeMode.SYSTEM -> isSystemInDarkTheme()
-        SanadThemeMode.DARK -> true
-        SanadThemeMode.LIGHT -> false
-        null -> darkTheme
+    val resolvedStyle = when {
+        themeMode == SanadThemeMode.LIGHT -> SanadGlassStyle.LIGHT
+        themeMode == SanadThemeMode.SYSTEM && !isSystemInDarkTheme() -> SanadGlassStyle.LIGHT
+        themeMode == null && !darkTheme -> SanadGlassStyle.LIGHT
+        else -> glassStyle
     }
-    val colorScheme = if (resolvedDark) DarkColorScheme else LightColorScheme
+    val resolvedDark = resolvedStyle != SanadGlassStyle.LIGHT
+    val colorScheme = when (resolvedStyle) {
+        SanadGlassStyle.VISION -> VisionDarkColorScheme
+        SanadGlassStyle.BENTO -> BentoDarkColorScheme
+        SanadGlassStyle.LIGHT -> LightFrostColorScheme
+    }
+    val glassChrome = when (resolvedStyle) {
+        SanadGlassStyle.VISION -> VisionGlassChrome
+        SanadGlassStyle.BENTO -> BentoGlassChrome
+        SanadGlassStyle.LIGHT -> LightGlassChrome
+    }
     val semanticColors = if (resolvedDark) DarkSemanticColors else LightSemanticColors
     val elevation = if (resolvedDark) {
         SanadElevation(0.dp, 2.dp, 4.dp, 6.dp)
@@ -178,7 +262,8 @@ fun SanadTheme(
 
     CompositionLocalProvider(
         LocalSanadElevation provides elevation,
-        LocalSanadSemanticColors provides semanticColors
+        LocalSanadSemanticColors provides semanticColors,
+        LocalSanadGlassChrome provides glassChrome
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { CheckCircle2, ExternalLink, LogIn, Mail, MessageSquare, Unlink, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  ExternalLink,
+  LogIn,
+  MessageSquare,
+  ShieldCheck,
+  Unlink,
+  X,
+} from 'lucide-react';
 import { apiFetch } from './api';
-import EmailHub from './EmailHub';
 import MessagingChannelsHub from './MessagingChannelsHub';
 import { McpServersPanel } from './components/McpServersPanel';
-import { SearchEnginesCard } from './components/SearchEnginesCard';
+import { BrandLogo } from './components/BrandLogos';
 import { InlineMiniBrowserCard } from './MessageContent';
 
 interface ServiceItem {
@@ -25,75 +32,32 @@ interface Props {
   onNotify: (msg: string) => void;
   onAskSanad: (prompt: string) => void;
   onOpenBrowser: () => void;
+  onOpenSettingsSection?: (section: 'search' | 'advanced_email') => void;
 }
 
-function ServiceLogo({ id, size = 26 }: { id: string; size?: number }) {
+const SOCIAL_IDS = new Set(['instagram', 'facebook', 'tiktok', 'x', 'discord']);
+const WORK_IDS = new Set(['notion', 'github', 'linkedin', 'adobe', 'canva', 'slack']);
+
+function methodBadgeFor(id: string): string {
   switch (id) {
-    case 'google':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24">
-          <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-          <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-          <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
-          <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
-        </svg>
-      );
-    case 'microsoft':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24">
-          <rect x="2" y="2" width="9.2" height="9.2" fill="#F25022" rx="1" />
-          <rect x="12.8" y="2" width="9.2" height="9.2" fill="#7FBA00" rx="1" />
-          <rect x="2" y="12.8" width="9.2" height="9.2" fill="#00A4EF" rx="1" />
-          <rect x="12.8" y="12.8" width="9.2" height="9.2" fill="#FFB900" rx="1" />
-        </svg>
-      );
-    case 'whatsapp':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#25D366" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
-        </svg>
-      );
-    case 'telegram':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#29A9EB" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M22 2L11 13" />
-          <path d="M22 2l-7 20-4-9-9-4 20-7z" />
-        </svg>
-      );
-    case 'linkedin':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="#0A66C2">
-          <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
-        </svg>
-      );
-    case 'adobe':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="#FF0000">
-          <path d="M14.58 3H22v18L14.58 3zM9.42 3H2v18L9.42 3zM12 9.6L16.75 21h-3.2l-1.45-3.6H9.4L12 9.6z" />
-        </svg>
-      );
-    case 'notion':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="4" y="3" width="16" height="18" rx="3" />
-          <path d="M9 16V8l6 8V8" />
-        </svg>
-      );
-    case 'github':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
-          <path d="M12 2A10 10 0 0 0 8.84 21.5c.5.08.66-.23.66-.5v-1.69c-2.77.6-3.36-1.34-3.36-1.34-.46-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.87 1.52 2.34 1.07 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.92 0-1.11.38-2 1.03-2.71-.1-.25-.45-1.29.1-2.64 0 0 .84-.27 2.75 1.02.79-.22 1.65-.33 2.5-.33.85 0 1.71.11 2.5.33 1.91-1.29 2.75-1.02 2.75-1.02.55 1.35.2 2.39.1 2.64.65.71 1.03 1.6 1.03 2.71 0 3.82-2.34 4.66-4.57 4.91.36.31.69.92.69 1.85V21c0 .27.16.59.67.5A10 10 0 0 0 12 2z" />
-        </svg>
-      );
+    case 'instagram':
+    case 'facebook':
+      return 'إشعارات / متصفح معزول';
+    case 'tiktok':
+    case 'x':
+    case 'discord':
+      return 'متصفح معزول بموافقة بشرية';
     default:
-      return <Mail className="w-6 h-6" />;
+      return 'جلسة معزولة محلية';
   }
 }
 
-export default function ServicesHub({ onNotify, onAskSanad }: Props) {
-  const [subTab, setSubTab] = useState<'messaging' | 'email_direct' | 'services' | 'mcp'>('messaging');
+export default function ServicesHub({ onNotify, onAskSanad, onOpenSettingsSection }: Props) {
+  const [subTab, setSubTab] = useState<'overview' | 'messaging' | 'mcp'>('overview');
   const [services, setServices] = useState<ServiceItem[]>([]);
-  const [oauthStatus, setOauthStatus] = useState<Record<string, { name: string; configured: boolean; connected: boolean; email: string; redirect_uri: string }>>({});
+  const [oauthStatus, setOauthStatus] = useState<
+    Record<string, { name: string; configured: boolean; connected: boolean; email: string; redirect_uri: string }>
+  >({});
   const [showOauthConfig, setShowOauthConfig] = useState(false);
   const [oauthClientId, setOauthClientId] = useState('');
   const [oauthClientSecret, setOauthClientSecret] = useState('');
@@ -106,15 +70,19 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
     try {
       const [list, oa] = await Promise.all([
         apiFetch<ServiceItem[]>('/v1/browser/services'),
-        apiFetch<any>('/v1/oauth/status').catch(() => ({})),
+        apiFetch<Record<string, { name: string; configured: boolean; connected: boolean; email: string; redirect_uri: string }>>('/v1/oauth/status').catch(() => ({})),
       ]);
       setServices(list);
       setOauthStatus(oa || {});
       setSelected((cur) => (cur ? list.find((s) => s.id === cur.id) || cur : null));
     } catch (e: any) {
-      onNotify(e.message || 'تعذر تحميل الخدمات');
+      onNotify(e.message || 'تعذر تحميل التطبيقات');
     }
   }, [onNotify]);
+
+  useEffect(() => {
+    loadServices();
+  }, [loadServices]);
 
   async function saveOauthConfig(provider: string) {
     if (!oauthClientId.trim() || !oauthClientSecret.trim()) {
@@ -135,10 +103,6 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
       onNotify(e.message || 'فشل حفظ إعدادات OAuth2');
     }
   }
-
-  useEffect(() => {
-    loadServices();
-  }, [loadServices]);
 
   async function startSignIn(svc: ServiceItem) {
     setBusy(true);
@@ -184,10 +148,6 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
         return 'افتح Gmail في متصفح سند الدائم وعطني ملخص آخر الإيميلات المهمة اليوم.';
       case 'microsoft':
         return 'افتح Outlook في متصفح سند الدائم وعطني ملخص أحدث الرسائل.';
-      case 'whatsapp':
-        return 'افتح واتساب ويب واقرأ لي أحدث الرسائل غير المقروءة.';
-      case 'telegram':
-        return 'افتح تيليجرام ويب واقرأ لي أحدث الرسائل.';
       case 'linkedin':
         return 'افتح LinkedIn Jobs وابحث لي عن وظائف تناسب سيرتي الذاتية.';
       default:
@@ -195,20 +155,35 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
     }
   }
 
-  const webOnlyServices = services.filter((s) => s.id !== 'whatsapp' && s.id !== 'telegram');
-  const connectedCount = webOnlyServices.filter((s) => s.connected).length;
+  const googleSvc = services.find((s) => s.id === 'google');
+  const microsoftSvc = services.find((s) => s.id === 'microsoft');
+  const socialSvcs = services.filter((s) => SOCIAL_IDS.has(s.id));
+  const workSvcs = services.filter(
+    (s) => WORK_IDS.has(s.id) || (!['google', 'microsoft', 'whatsapp', 'telegram'].includes(s.id) && !SOCIAL_IDS.has(s.id))
+  );
+
+  const googleConnected = Boolean(googleSvc?.connected || oauthStatus.google?.connected);
+  const microsoftConnected = Boolean(microsoftSvc?.connected || oauthStatus.microsoft?.connected);
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
       {/* Clean Top Sub-Navigation */}
-      <div className="px-6 md:px-8 pt-6 pb-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-5 md:px-8 pt-6 pb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">الحسابات والخدمات</h1>
-          <p className="text-sm mt-0.5" style={{ color: 'var(--s-secondary)' }}>
-            اربط قنوات المراسلة المباشرة (واتساب وتيليجرام والبريد) بدون متصفح، أو خدمات الويب والوظائف
+          <h1 className="text-2xl font-extrabold tracking-tight">التطبيقات والربط</h1>
+          <p className="text-xs sm:text-sm mt-0.5" style={{ color: 'var(--s-secondary)' }}>
+            تسجيل دخول واحد بـ Google، قنوات التواصل المباشرة والاجتماعية، وأدوات الإنتاجية — كلها بموافقتك البشرية.
           </p>
         </div>
         <div className="s-tabs-track">
+          <button
+            type="button"
+            data-active={subTab === 'overview'}
+            onClick={() => setSubTab('overview')}
+            className="s-tab"
+          >
+            الكل
+          </button>
           <button
             type="button"
             data-active={subTab === 'messaging'}
@@ -216,22 +191,6 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
             className="s-tab"
           >
             المراسلة المباشرة
-          </button>
-          <button
-            type="button"
-            data-active={subTab === 'email_direct'}
-            onClick={() => setSubTab('email_direct')}
-            className="s-tab"
-          >
-            البريد المتعدد (IMAP)
-          </button>
-          <button
-            type="button"
-            data-active={subTab === 'services'}
-            onClick={() => setSubTab('services')}
-            className="s-tab"
-          >
-            خدمات الويب ({connectedCount})
           </button>
           <button
             type="button"
@@ -246,53 +205,249 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
 
       {subTab === 'messaging' ? (
         <MessagingChannelsHub onNotify={onNotify} onAskSanad={onAskSanad} />
-      ) : subTab === 'email_direct' ? (
-        <EmailHub onNotify={onNotify} onAskSanad={onAskSanad} />
       ) : subTab === 'mcp' ? (
         <div className="flex-1 overflow-y-auto">
           <McpServersPanel onNotify={onNotify} />
-          <div className="px-6 md:px-8 pb-8">
-            <div className="max-w-4xl mx-auto">
-              <SearchEnginesCard onNotify={onNotify} />
-            </div>
-          </div>
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto px-6 md:px-8 py-4">
-          <div className="max-w-4xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {webOnlyServices.map((svc) => (
-              <button
-                key={svc.id}
-                onClick={() => setSelected(svc)}
-                className="s-card s-card-interactive p-5 text-right flex flex-col justify-between gap-4 group"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div
-                    className="size-11 rounded-lg flex items-center justify-center shrink-0"
-                    style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-border)' }}
+        <div className="flex-1 overflow-y-auto px-5 md:px-8 py-4">
+          <div className="max-w-5xl mx-auto space-y-7 pb-8">
+            {/* Section 1: Core Single Sign-On */}
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold">
+                  <span className="w-2 h-2 rounded-full" style={{ background: 'var(--s-accent)' }} />
+                  ١. الحسابات الأساسية (تسجيل دخول واحد موحّد)
+                </div>
+                <span className="hidden sm:inline-flex items-center gap-1 text-xs" style={{ color: 'var(--s-success)' }}>
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  آمن بدون محاكي أندرويد ثقيل
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                {/* Featured Google Card */}
+                {googleSvc && (
+                  <button
+                    type="button"
+                    onClick={() => setSelected(googleSvc)}
+                    className="md:col-span-7 s-card s-card-interactive p-5 text-right flex flex-col justify-between gap-4"
                   >
-                    <ServiceLogo id={svc.id} size={26} />
-                  </div>
-                  <Badge
-                    variant={svc.connected ? 'default' : 'secondary'}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3.5">
+                        <div className="size-12 rounded-2xl flex items-center justify-center shrink-0 bg-white shadow-sm">
+                          <BrandLogo id="google" size={26} />
+                        </div>
+                        <div>
+                          <div className="text-base font-extrabold">تسجيل الدخول عبر Google</div>
+                          <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--s-secondary)' }}>
+                            يربط <strong>Gmail والتقويم وGoogle Drive</strong> رسمياً عبر OAuth2، ويحفظ جلستك في المتصفح المعزول لتعمل ميزة «المتابعة عبر Google» في التطبيقات المربوطة.
+                          </p>
+                        </div>
+                      </div>
+                      <Badge variant={googleConnected ? 'default' : 'secondary'} className="shrink-0">
+                        {googleConnected ? 'متصل' : 'غير متصل'}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between pt-3 border-t text-xs" style={{ borderColor: 'var(--s-border)' }}>
+                      <span style={{ color: 'var(--s-muted)' }}>
+                        {oauthStatus.google?.email ? `الحساب: ${oauthStatus.google.email}` : 'OAuth2 رسمي + جلسة متصفح مشتركة'}
+                      </span>
+                      <span className="font-bold flex items-center gap-1" style={{ color: googleConnected ? 'var(--s-success)' : 'var(--s-accent)' }}>
+                        {googleConnected ? 'إدارة الحساب' : 'ربط الآن'}
+                        <LogIn className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </button>
+                )}
+
+                {/* Microsoft 365 Card */}
+                {microsoftSvc && (
+                  <button
+                    type="button"
+                    onClick={() => setSelected(microsoftSvc)}
+                    className="md:col-span-5 s-card s-card-interactive p-5 text-right flex flex-col justify-between gap-4"
                   >
-                    {svc.connected ? 'متصل' : 'غير متصل'}
-                  </Badge>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="size-12 rounded-2xl flex items-center justify-center shrink-0" style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid var(--s-border)' }}>
+                          <BrandLogo id="microsoft" size={26} />
+                        </div>
+                        <div>
+                          <div className="text-base font-extrabold">Microsoft 365</div>
+                          <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--s-secondary)' }}>
+                            Outlook · OneDrive · التقويم عبر OAuth2 الرسمي أو الجلسة المعزولة.
+                          </p>
+                        </div>
+                      </div>
+                      <Badge variant={microsoftConnected ? 'default' : 'secondary'} className="shrink-0">
+                        {microsoftConnected ? 'متصل' : 'غير متصل'}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between pt-3 border-t text-xs" style={{ borderColor: 'var(--s-border)' }}>
+                      <span style={{ color: 'var(--s-muted)' }}>OAuth2 / متصفح معزول</span>
+                      <span className="font-bold flex items-center gap-1" style={{ color: microsoftConnected ? 'var(--s-success)' : 'var(--s-accent)' }}>
+                        {microsoftConnected ? 'إدارة الحساب' : 'ربط الحساب'}
+                        <LogIn className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </button>
+                )}
+              </div>
+            </section>
+
+            {/* Section 2: Messaging & Social */}
+            <section className="space-y-3">
+              <div className="flex items-center gap-2 text-sm font-bold">
+                <span className="w-2 h-2 rounded-full" style={{ background: 'var(--s-success)' }} />
+                ٢. المراسلة والتواصل الاجتماعي
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {/* Direct Messaging Shortcuts with Official Brand Logos */}
+                {[
+                  {
+                    id: 'whatsapp',
+                    name: 'WhatsApp',
+                    desc: 'جسر بروتوكول مباشر خفيف (Baileys QR) أو Cloud API الرسمي بدون متصفح.',
+                    method: 'بروتوكول مباشر',
+                    badge: 'إدارة القناة',
+                  },
+                  {
+                    id: 'telegram',
+                    name: 'Telegram',
+                    desc: 'ربط رسمي عبر Bot API و Business Bot بموافقة بشرية.',
+                    method: 'API رسمي',
+                    badge: 'إدارة البوت',
+                  },
+                  {
+                    id: 'android',
+                    name: 'إشعارات الجوال (RemoteInput)',
+                    desc: 'التقاط إشعارات جوالك الحقيقي والرد الآمن على واتساب وInstagram وSMS.',
+                    method: 'آمن 100%',
+                    badge: 'نشط تلقائياً',
+                  },
+                ].map((ch) => (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => setSubTab('messaging')}
+                    className="s-card s-card-interactive p-4 text-right flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="size-11 rounded-2xl flex items-center justify-center shrink-0" style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid var(--s-border)' }}>
+                        <BrandLogo id={ch.id} size={26} />
+                      </div>
+                      <span className="s-chip" style={ch.id === 'android' ? { background: 'var(--s-success-bg)', color: 'var(--s-success)', borderColor: 'transparent' } : undefined}>
+                        {ch.badge}
+                      </span>
+                    </div>
+                    <div>
+                      <div className="font-extrabold text-sm">{ch.name}</div>
+                      <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--s-secondary)' }}>{ch.desc}</p>
+                    </div>
+                    <div className="flex items-center justify-between pt-2 border-t text-xs" style={{ borderColor: 'var(--s-border)' }}>
+                      <span className="s-chip">{ch.method}</span>
+                      <span className="font-bold" style={{ color: 'var(--s-accent)' }}>فتح ←</span>
+                    </div>
+                  </button>
+                ))}
+
+                {/* Social Browser / Notification Services (Instagram, Facebook, TikTok, X, Discord) */}
+                {socialSvcs.map((svc) => (
+                  <button
+                    key={svc.id}
+                    type="button"
+                    onClick={() => setSelected(svc)}
+                    className="s-card s-card-interactive p-4 text-right flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="size-11 rounded-2xl flex items-center justify-center shrink-0" style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid var(--s-border)' }}>
+                        <BrandLogo id={svc.id} size={26} />
+                      </div>
+                      <Badge variant={svc.connected ? 'default' : 'secondary'}>
+                        {svc.connected ? 'متصل' : 'متاح للربط'}
+                      </Badge>
+                    </div>
+                    <div>
+                      <div className="font-extrabold text-sm">{svc.name}</div>
+                      <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--s-secondary)' }}>{svc.subtitle}</p>
+                    </div>
+                    <div className="flex items-center justify-between pt-2 border-t text-xs" style={{ borderColor: 'var(--s-border)' }}>
+                      <span className="s-chip">{methodBadgeFor(svc.id)}</span>
+                      <span className="font-bold" style={{ color: svc.connected ? 'var(--s-success)' : 'var(--s-accent)' }}>
+                        {svc.connected ? 'إدارة ←' : 'ربط ←'}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* Section 3: Productivity, Dev & Creative */}
+            <section className="space-y-3">
+              <div className="flex items-center gap-2 text-sm font-bold">
+                <span className="w-2 h-2 rounded-full" style={{ background: 'var(--s-info)' }} />
+                ٣. الإنتاجية والبرمجة والإبداع
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {workSvcs.map((svc) => (
+                  <button
+                    key={svc.id}
+                    type="button"
+                    onClick={() => setSelected(svc)}
+                    className="s-card s-card-interactive p-4 text-right flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="size-11 rounded-2xl flex items-center justify-center shrink-0" style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid var(--s-border)' }}>
+                        <BrandLogo id={svc.id} size={24} />
+                      </div>
+                      <Badge variant={svc.connected ? 'default' : 'secondary'}>
+                        {svc.connected ? 'متصل' : 'غير متصل'}
+                      </Badge>
+                    </div>
+                    <div>
+                      <div className="font-extrabold text-sm">{svc.name}</div>
+                      <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--s-secondary)' }}>{svc.subtitle}</p>
+                    </div>
+                    <div className="flex items-center justify-between pt-2 border-t text-xs" style={{ borderColor: 'var(--s-border)' }}>
+                      <span style={{ color: svc.connected ? 'var(--s-success)' : 'var(--s-muted)' }} className="font-medium">
+                        {svc.connected ? 'إدارة الحساب' : 'تسجيل الدخول'}
+                      </span>
+                      <LogIn className="w-3.5 h-3.5 opacity-70" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* Clean Notice for Relocated Advanced Settings */}
+            <div className="s-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs" style={{ borderStyle: 'dashed' }}>
+              <div className="space-y-1">
+                <div className="font-bold">الإعدادات المتقدمة مفصولة لتبقى هذه الصفحة نظيفة وواضحة</div>
+                <div style={{ color: 'var(--s-secondary)' }}>
+                  • <strong>البريد المتعدد (IMAP / SMTP):</strong> لإدارة عدة حسابات بريد مخصصة (عمل / نطاق خاص).<br />
+                  • <strong>محركات البحث في الويب:</strong> مفصولة بالكامل عن خوادم MCP (DuckDuckGo يعمل افتراضياً مجاناً).
                 </div>
-                <div>
-                  <div className="font-semibold text-base">{svc.name}</div>
-                  <div className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--s-secondary)' }}>
-                    {svc.subtitle}
-                  </div>
-                </div>
-                <div className="flex items-center justify-between pt-2 border-t text-xs" style={{ borderColor: 'var(--s-border)' }}>
-                  <span style={{ color: svc.connected ? 'var(--s-success)' : 'var(--s-text)' }} className="font-medium">
-                    {svc.connected ? 'إدارة الحساب' : 'Sign in · تسجيل الدخول'}
-                  </span>
-                  <LogIn className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100" />
-                </div>
-              </button>
-            ))}
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onOpenSettingsSection?.('advanced_email')}
+                  className="s-btn-ghost px-3.5 py-1.5 text-xs cursor-pointer"
+                >
+                  البريد المتعدد (IMAP) ←
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenSettingsSection?.('search')}
+                  className="s-btn-ghost px-3.5 py-1.5 text-xs cursor-pointer"
+                >
+                  البحث في الويب ←
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -301,38 +456,39 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
       {selected && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: 'color-mix(in oklch, var(--shadow-color) 65%, transparent)' }}
-          onClick={() => { if (!busy) setSelected(null); }}
+          style={{ background: 'rgba(0, 0, 0, 0.52)', backdropFilter: 'blur(6px)' }}
+          onClick={() => {
+            if (!busy) setSelected(null);
+          }}
         >
           <div
-            className={`s-card p-6 w-full space-y-5 max-h-[92vh] overflow-y-auto ${
+            className={`s-cmdk-dialog p-6 w-full space-y-5 max-h-[92vh] overflow-y-auto ${
               signinPending === selected.id && signinMode === 'embedded_stream' ? 'max-w-3xl' : 'max-w-md'
             }`}
-            style={{ boxShadow: 'var(--shadow-lg)' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3.5">
                 <div
-                  className="size-11 rounded-lg flex items-center justify-center"
-                  style={{ background: 'var(--s-surface-2)' }}
+                  className="size-11 rounded-2xl flex items-center justify-center shrink-0"
+                  style={{ background: 'rgba(255,255,255,0.10)', border: '1px solid var(--s-border)' }}
                 >
-                  <ServiceLogo id={selected.id} size={24} />
+                  <BrandLogo id={selected.id} size={26} />
                 </div>
                 <div>
-                  <h3 className="text-base font-semibold flex items-center gap-2">
+                  <h3 className="text-base font-bold flex items-center gap-2">
                     {selected.name}
                     {selected.connected && <CheckCircle2 className="w-4 h-4" style={{ color: 'var(--s-success)' }} />}
                   </h3>
                   <p className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>{selected.subtitle}</p>
                 </div>
               </div>
-              <button onClick={() => setSelected(null)} className="p-1.5 rounded-md s-row" aria-label="إغلاق">
+              <button onClick={() => setSelected(null)} className="p-1.5 rounded-md s-row cursor-pointer" aria-label="إغلاق">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-3.5 rounded-lg text-xs leading-relaxed space-y-1 bg-secondary/60" style={{ color: 'var(--s-secondary)' }}>
+            <div className="p-3.5 rounded-xl text-xs leading-relaxed space-y-1" style={{ background: 'var(--secondary)', color: 'var(--s-secondary)' }}>
               <div>• ينقلك سند مباشرة إلى صفحة تسجيل الدخول الرسمية لـ <strong>{selected.name}</strong> عبر متصفح معزول خاص بسند.</div>
               <div>• كلمة مرورك لا تُخزَّن ولا تُرسل لأي نموذج ذكاء اصطناعي؛ تُحفظ جلسة الدخول محلياً فقط على جهازك.</div>
             </div>
@@ -352,27 +508,19 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
                 <div className="p-3 rounded-xl text-xs" style={{ background: 'var(--s-success-bg)', color: 'var(--s-success)' }}>
                   بعد إكمال تسجيل الدخول، اضغط الزر أدناه لحفظ الجلسة وتفعيلها للوكيل.
                 </div>
-                <Button
-                  className="w-full"
-                  disabled={busy}
-                  onClick={() => finishSignIn(selected)}
-                >
+                <Button className="w-full" disabled={busy} onClick={() => finishSignIn(selected)}>
                   {busy ? 'جاري الحفظ...' : `تم تسجيل الدخول — حفظ جلسة ${selected.name}`}
                 </Button>
               </div>
             ) : (
               <div className="space-y-2.5">
-                <Button
-                  className="w-full"
-                  disabled={busy}
-                  onClick={() => startSignIn(selected)}
-                >
+                <Button className="w-full" disabled={busy} onClick={() => startSignIn(selected)}>
                   <LogIn data-icon="inline-start" />
                   {busy
                     ? 'جاري فتح صفحة تسجيل الدخول...'
                     : selected.connected
                     ? `تحديث تسجيل الدخول في ${selected.name}`
-                    : `Sign in with ${selected.name}`}
+                    : `تسجيل الدخول في ${selected.name}`}
                 </Button>
 
                 {selected.connected && (
@@ -383,13 +531,13 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
                         setSelected(null);
                         onAskSanad(prompt);
                       }}
-                      className="py-2 px-3 text-xs s-btn-ghost flex items-center justify-center gap-1.5"
+                      className="py-2 px-3 text-xs s-btn-ghost flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <MessageSquare className="w-3.5 h-3.5" /> اسأل سند الآن
                     </button>
                     <button
                       onClick={() => disconnect(selected)}
-                      className="py-2 px-3 text-xs s-btn-danger flex items-center justify-center gap-1.5"
+                      className="py-2 px-3 text-xs s-btn-danger flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Unlink className="w-3.5 h-3.5" /> فصل الحساب
                     </button>
@@ -397,15 +545,19 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
                 )}
 
                 {(selected.id === 'google' || selected.id === 'microsoft') && (
-                  <div className="pt-3 border-t border-border space-y-2.5">
+                  <div className="pt-3 border-t space-y-2.5" style={{ borderColor: 'var(--s-border)' }}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold">الربط الرسمي السريع (OAuth2 API · 0.3 ثانية)</span>
                       {oauthStatus[selected.id]?.connected ? (
-                        <span className="text-[11px]" style={{ color: 'var(--s-success)' }}>
+                        <span className="text-xs" style={{ color: 'var(--s-success)' }}>
                           متصل ({oauthStatus[selected.id].email})
                         </span>
                       ) : (
-                        <button onClick={() => setShowOauthConfig((v) => !v)} className="text-[11px] underline" style={{ color: 'var(--s-secondary)' }}>
+                        <button
+                          onClick={() => setShowOauthConfig((v) => !v)}
+                          className="text-xs underline cursor-pointer"
+                          style={{ color: 'var(--s-secondary)' }}
+                        >
                           {showOauthConfig ? 'إخفاء' : 'إعداد OAuth2'}
                         </button>
                       )}
@@ -425,19 +577,19 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
                           onNotify(`تم فصل OAuth2 لـ ${selected.name}`);
                           loadServices();
                         }}
-                        className="text-xs s-btn-danger px-3 py-1"
+                        className="text-xs s-btn-danger px-3 py-1 cursor-pointer"
                       >
                         فصل OAuth2
                       </button>
                     )}
                     {showOauthConfig && (
                       <div className="space-y-2 pt-1">
-                        <div className="text-[11px] font-mono p-2 rounded-lg break-all" dir="ltr" style={{ background: 'var(--s-canvas)', color: 'var(--s-secondary)' }}>
+                        <div className="text-xs font-mono p-2 rounded-lg break-all" dir="ltr" style={{ background: 'var(--secondary)', color: 'var(--s-secondary)' }}>
                           Redirect URI: {oauthStatus[selected.id]?.redirect_uri}
                         </div>
                         <input value={oauthClientId} onChange={(e) => setOauthClientId(e.target.value)} placeholder="OAuth Client ID" dir="ltr" className="w-full px-3 py-2 text-xs s-input font-mono" />
                         <input type="password" value={oauthClientSecret} onChange={(e) => setOauthClientSecret(e.target.value)} placeholder="OAuth Client Secret" dir="ltr" className="w-full px-3 py-2 text-xs s-input font-mono" />
-                        <button onClick={() => saveOauthConfig(selected.id)} className="w-full py-2 text-xs s-btn-primary">حفظ إعدادات OAuth2</button>
+                        <button onClick={() => saveOauthConfig(selected.id)} className="w-full py-2 text-xs s-btn-primary cursor-pointer">حفظ إعدادات OAuth2</button>
                       </div>
                     )}
                   </div>
@@ -447,7 +599,7 @@ export default function ServicesHub({ onNotify, onAskSanad }: Props) {
                   href={selected.login_url}
                   target="_blank"
                   rel="noreferrer"
-                  className="w-full py-1.5 text-[11px] flex items-center justify-center gap-1 opacity-70 hover:opacity-100"
+                  className="w-full py-1.5 text-xs flex items-center justify-center gap-1 opacity-75 hover:opacity-100"
                   style={{ color: 'var(--s-secondary)' }}
                 >
                   <ExternalLink className="w-3 h-3" /> {selected.login_url}

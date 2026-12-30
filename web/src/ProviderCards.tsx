@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ChevronDown, ChevronUp } from 'lucide-react';
+import { BrandLogo } from './components/BrandLogos';
 
 export interface ConfiguredModelRow {
   profile: string;
@@ -51,89 +52,7 @@ export function detectProviderMeta(baseUrl: string, model: string): { id: string
 }
 
 export function ProviderBrandIcon({ id, size = 20 }: { id: string; size?: number }) {
-  switch (id) {
-    case 'deepseek':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#4D6BFE" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M3 14c1.5-4.5 5.5-7 10-7 4 0 7 2 8 5-2 3.5-5.5 5-9.5 5-3 0-5.5-.8-8.5-3z" />
-          <circle cx="15.5" cy="11.5" r="1.2" fill="#4D6BFE" stroke="none" />
-        </svg>
-      );
-    case 'anthropic':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#D97757" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9" />
-        </svg>
-      );
-    case 'openai':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#10A37F" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <polygon points="12 2 20 6.5 20 17.5 12 22 4 17.5 4 6.5 12 2" />
-          <circle cx="12" cy="12" r="3.5" />
-        </svg>
-      );
-    case 'gemini':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#4285F4" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M12 2c1.5 5.5 4.5 8.5 10 10-5.5 1.5-8.5 4.5-10 10-1.5-5.5-4.5-8.5-10-10 5.5-1.5 8.5-4.5 10-10z" />
-        </svg>
-      );
-    case 'openrouter':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#A855F7" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="6" cy="12" r="2.5" />
-          <circle cx="18" cy="6" r="2.5" />
-          <circle cx="18" cy="18" r="2.5" />
-          <path d="M8.5 11l7-4M8.5 13l7 4" />
-        </svg>
-      );
-    case 'groq':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#F55036" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-        </svg>
-      );
-    case 'omniroute':
-    case 'litellm':
-    case 'vllm':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="5" cy="12" r="2.2" />
-          <circle cx="19" cy="6" r="2.2" />
-          <circle cx="19" cy="12" r="2.2" />
-          <circle cx="19" cy="18" r="2.2" />
-          <path d="M7.2 12h9.6M7.2 11l9.6-4.5M7.2 13l9.6 4.5" />
-        </svg>
-      );
-    case 'cli_claude':
-    case 'cli_opencode':
-    case 'cli_gemini':
-    case 'cli_codex':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="3" y="4" width="18" height="16" rx="2.5" />
-          <path d="M7 10l3 2.5L7 15" />
-          <path d="M12.5 15h4.5" />
-        </svg>
-      );
-    case 'ollama':
-    case 'lmstudio':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="4" y="4" width="16" height="16" rx="4" />
-          <circle cx="9.5" cy="10.5" r="1.2" fill="currentColor" stroke="none" />
-          <circle cx="14.5" cy="10.5" r="1.2" fill="currentColor" stroke="none" />
-          <path d="M9.5 15h5" />
-        </svg>
-      );
-    default:
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="4" y="4" width="16" height="16" rx="3" />
-          <path d="M9 9h6v6H9z" />
-        </svg>
-      );
-  }
+  return <BrandLogo id={id} size={size} />;
 }
 
 export function DesktopWindowBar() {

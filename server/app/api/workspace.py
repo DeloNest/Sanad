@@ -528,3 +528,70 @@ async def update_search_config(
     await append_audit_log(session=session, actor=actor, event="search_config_updated")
     await session.commit()
     return {"ok": True, "searxng_url": clean_url}
+
+
+SOUL_MD_KEY = "sanad_soul_md"
+
+
+class SoulMdRequest(BaseModel):
+    content: str = Field(default="", max_length=12000)
+
+
+@router.get("/soul")
+async def get_soul_md(
+    _actor: str = Depends(require_web_auth),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    from app.db.models import Setting
+
+    row = await session.scalar(select(Setting).where(Setting.key == SOUL_MD_KEY))
+    if not row or not row.value_json:
+        return {"content": "", "updated_at": None, "length": 0}
+    try:
+        data = json.loads(row.value_json)
+        content = str(data.get("content") or "") if isinstance(data, dict) else str(row.value_json)
+    except Exception:  # noqa: BLE001
+        content = ""
+    return {"content": content, "updated_at": row.updated_at, "length": len(content)}
+
+
+@router.put("/soul")
+async def save_soul_md(
+    req: SoulMdRequest,
+    actor: str = Depends(require_web_auth),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    from app.db.models import Setting
+
+    cleaned = req.content.strip()
+    now_iso = datetime.now(UTC).isoformat()
+    raw = json.dumps({"content": cleaned}, ensure_ascii=False)
+    row = await session.scalar(select(Setting).where(Setting.key == SOUL_MD_KEY))
+    if row:
+        row.value_json = raw
+        row.updated_at = now_iso
+    else:
+        session.add(Setting(key=SOUL_MD_KEY, value_json=raw, updated_at=now_iso))
+    await append_audit_log(
+        session=session,
+        actor=actor,
+        event="soul_md_updated",
+        details={"length": len(cleaned)},
+    )
+    await session.commit()
+    return {"ok": True, "content": cleaned, "length": len(cleaned)}
+
+
+@router.delete("/soul")
+async def clear_soul_md(
+    actor: str = Depends(require_web_auth),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    from app.db.models import Setting
+
+    row = await session.scalar(select(Setting).where(Setting.key == SOUL_MD_KEY))
+    if row:
+        await session.delete(row)
+        await append_audit_log(session=session, actor=actor, event="soul_md_cleared")
+        await session.commit()
+    return {"ok": True}

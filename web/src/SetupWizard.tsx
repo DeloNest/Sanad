@@ -1,16 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Switch } from '@/components/ui/switch';
 import { apiFetch, registerPasskey } from './api';
+import { ModelProviderPicker, type SavedModelEntry } from './components/ModelProviderPicker';
+import { SoulMdCard } from './components/SoulMdCard';
 import { QrBox } from './QrBox';
-
-const PROVIDERS = [
-  { id: 'deepseek', name: 'DeepSeek', provider: 'openai_compat', base_url: 'https://api.deepseek.com/v1', model: 'deepseek-v3' },
-  { id: 'anthropic', name: 'Claude', provider: 'anthropic', base_url: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-5' },
-  { id: 'openai', name: 'OpenAI', provider: 'openai_compat', base_url: 'https://api.openai.com/v1', model: 'gpt-4.1' },
-  { id: 'gemini', name: 'Gemini', provider: 'gemini', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai/', model: 'gemini-2.5-flash' },
-  { id: 'openrouter', name: 'OpenRouter', provider: 'openai_compat', base_url: 'https://openrouter.ai/api/v1', model: 'openrouter/auto' },
-  { id: 'ollama', name: 'Ollama (محلي)', provider: 'ollama', base_url: 'http://localhost:11434/v1', model: 'qwen2.5:7b' },
-];
 
 export interface SetupStatus {
   completed: boolean;
@@ -34,27 +27,22 @@ export function SetupWizard({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
+  // Language sits prominently at the very top of Step 1+
+  const [language, setLanguage] = useState<'ar' | 'en'>(initialStatus.language || 'ar');
+
   // Step 1: Admin (create or resume login if admin already exists from interrupted setup)
   const isResumeLogin = initialStatus.has_admin && !initialStatus.authenticated;
   const [username, setUsername] = useState(isResumeLogin ? '' : 'admin');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
-  // Step 2: Model
-  const [providerId, setProviderId] = useState('deepseek');
-  const [baseUrl, setBaseUrl] = useState('https://api.deepseek.com/v1');
-  const [modelName, setModelName] = useState('deepseek-v3');
-  const [apiKey, setApiKey] = useState('');
-  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
-  const [testNote, setTestNote] = useState('');
-
-  // Step 3: Language & Web Client Sharing
-  const [language, setLanguage] = useState<'ar' | 'en'>(initialStatus.language || 'ar');
+  // Step 3: Preferences, SOUL.md & Web Client Sharing
   const [webClientSharing, setWebClientSharing] = useState<boolean>(initialStatus.web_client_sharing ?? true);
   const [publicUrl, setPublicUrl] = useState(initialStatus.public_url || '');
   const [assistantStyle, setAssistantStyle] = useState('');
+  const [soulMd, setSoulMd] = useState('');
 
-  // Step 4: Pair Phone (QR) — prefer publicUrl, then real browser origin (avoids Docker 172.x IP), then lan_url
+  // Step 4: Pair Phone (QR)
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const browserOrigin = window.location.origin;
   const isBrowserLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(browserOrigin);
@@ -133,65 +121,22 @@ export function SetupWizard({
     }
   }
 
-  async function fetchLiveModels() {
-    setTestNote('جاري جلب النماذج المتاحة من المزود...');
-    try {
-      const r = await apiFetch<{ ok: boolean; models: string[]; error?: string }>('/v1/web/models/fetch', {
-        method: 'POST',
-        body: JSON.stringify({ base_url: baseUrl.trim(), api_key: apiKey.trim() || undefined }),
-      });
-      if (r.ok && r.models.length > 0) {
-        setFetchedModels(r.models);
-        setModelName(r.models[0]);
-        setTestNote(`تم جلب ${r.models.length} نموذج متاح من المزود`);
-      } else {
-        setTestNote(r.error ? `تعذر جلب النماذج: ${r.error}` : 'لم يُرجع المزود قائمة نماذج');
-      }
-    } catch (e: any) {
-      setTestNote(e.message || 'فشل جلب النماذج');
-    }
-  }
-
-  async function testModelConnection() {
-    setTestNote('جاري الفحص...');
-    try {
-      const r = await apiFetch<{ ok: boolean; latency_ms?: number }>('/v1/web/models/test', {
-        method: 'POST',
-        body: JSON.stringify({ base_url: baseUrl.trim(), model: modelName.trim(), api_key: apiKey.trim() || undefined }),
-      });
-      setTestNote(r.ok ? `متصل بنجاح (${r.latency_ms}ms)` : 'تعذر الاتصال بالنموذج — تحقق من المفتاح والرابط');
-    } catch (e: any) {
-      setTestNote(e.message || 'فشل فحص الاتصال');
-    }
-  }
-
-  async function saveModelAndNext() {
+  async function handleSaveModels(entries: SavedModelEntry[], isCloud: boolean) {
     setErr('');
-    if (!modelName.trim() || !baseUrl.trim()) {
-      setStep(3);
-      return;
-    }
     setBusy(true);
     try {
       const current = await apiFetch<{ config: { profiles: Record<string, any>; policy: any } }>('/v1/web/models');
       const profiles = structuredClone(current.config.profiles || {});
-      const pObj = PROVIDERS.find((p) => p.id === providerId);
-      const entry = {
-        provider: pObj?.provider || 'openai_compat',
-        base_url: baseUrl.trim(),
-        model: modelName.trim(),
-        api_key: apiKey.trim() || undefined,
-        timeout_s: 60,
-      };
-      profiles.reasoner = { chain: [entry], tools: true, cloud: providerId !== 'ollama', enabled: true };
-      profiles.fast = { chain: [entry], tools: false, cloud: providerId !== 'ollama', enabled: true };
+      profiles.reasoner = { chain: entries, tools: true, cloud: isCloud, enabled: true };
+      const fastChain = entries.length > 1 ? [entries[1], entries[0]] : [entries[0]];
+      profiles.fast = { chain: fastChain, tools: false, cloud: isCloud, enabled: true };
       await apiFetch('/v1/web/models', {
         method: 'POST',
         body: JSON.stringify({ profiles, policy: current.config.policy }),
       });
       setStep(3);
     } catch (e: any) {
-      setErr(e.message || 'تعذر حفظ النموذج');
+      setErr(e.message || 'تعذر حفظ النماذج');
     } finally {
       setBusy(false);
     }
@@ -208,6 +153,7 @@ export function SetupWizard({
           web_client_sharing: webClientSharing,
           public_url: publicUrl.trim(),
           assistant_style: assistantStyle.trim(),
+          soul_md: soulMd.trim(),
         }),
       });
       setStep(4);
@@ -232,28 +178,43 @@ export function SetupWizard({
 
   const stepsMeta = [
     { n: 1, title: 'حساب المدير' },
-    { n: 2, title: 'النماذج' },
+    { n: 2, title: 'معرض النماذج' },
     { n: 3, title: 'التفضيلات والمشاركة' },
     { n: 4, title: 'ربط الهاتف' },
   ];
 
   return (
-    <div className="h-full flex items-center justify-center p-4 sm:p-8 overflow-y-auto" style={{ background: 'var(--s-bg)' }}>
-      <div className="s-card p-6 sm:p-8 max-w-xl w-full space-y-6" style={{ boxShadow: 'var(--shadow-sm)' }}>
-        {/* Progress Header */}
+    <div className="h-full flex items-center justify-center p-4 sm:p-8 overflow-y-auto relative z-10">
+      <div className="s-inset-panel rounded-[26px] p-6 sm:p-8 max-w-2xl w-full space-y-6 my-auto">
+        {/* Progress Header + Prominent Language Switcher at the Start */}
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h1 className="text-xl font-semibold">الإعداد الأولي</h1>
-            <span className="text-xs font-mono" style={{ color: 'var(--s-muted)' }}>{step} / 4</span>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center justify-center w-9 h-9 rounded-2xl s-btn-primary text-base font-extrabold">س</span>
+              <div>
+                <h1 className="text-xl font-extrabold leading-tight">الإعداد الأولي لسند</h1>
+                <div className="text-xs mt-0.5" style={{ color: 'var(--s-muted)' }}>الخطوة {step} من 4</div>
+              </div>
+            </div>
+
+            <div className="s-tabs-track">
+              <button type="button" data-active={language === 'ar'} onClick={() => setLanguage('ar')} className="s-tab text-xs px-3 py-1 cursor-pointer">
+                العربية
+              </button>
+              <button type="button" data-active={language === 'en'} onClick={() => setLanguage('en')} className="s-tab text-xs px-3 py-1 cursor-pointer">
+                English
+              </button>
+            </div>
           </div>
+
           <div className="grid grid-cols-4 gap-2">
             {stepsMeta.map((s) => (
-              <div key={s.n} className="space-y-1.5">
+              <div key={s.n} className="space-y-1.5 text-center">
                 <div
-                  className="h-1 rounded-full transition-all"
-                  style={{ background: s.n <= step ? 'var(--s-text)' : 'var(--s-border)' }}
+                  className="h-1.5 rounded-full transition-all"
+                  style={{ background: s.n <= step ? 'var(--primary)' : 'var(--glass-border)' }}
                 />
-                <div className="text-[11px] truncate" style={{ color: s.n === step ? 'var(--s-text)' : 'var(--s-muted)' }}>
+                <div className="text-[11px] truncate font-medium" style={{ color: s.n === step ? 'var(--s-text)' : 'var(--s-muted)' }}>
                   {s.title}
                 </div>
               </div>
@@ -262,16 +223,16 @@ export function SetupWizard({
         </div>
 
         {err && (
-          <div className="text-xs px-4 py-2.5 rounded-xl" style={{ background: 'var(--s-danger-bg)', color: 'var(--s-danger)' }}>
+          <div className="text-xs px-4 py-2.5 rounded-xl text-center" style={{ background: 'var(--s-danger-bg)', color: 'var(--s-danger)' }}>
             {err}
           </div>
         )}
 
-        {/* STEP 1: ADMIN ACCOUNT */}
+        {/* STEP 1: ADMIN ACCOUNT (centered Cairo inputs) */}
         {step === 1 && (
           <div className="space-y-5">
-            <div>
-              <h2 className="text-base font-semibold">
+            <div className="text-center">
+              <h2 className="text-base font-bold">
                 {isResumeLogin ? 'تسجيل الدخول لمتابعة الإعداد' : 'إنشاء حساب المدير'}
               </h2>
               <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
@@ -280,131 +241,87 @@ export function SetupWizard({
                   : 'استخدم هذه البيانات لإدارة الخادم والدخول من أي متصفح'}
               </p>
             </div>
-            <div className="space-y-3">
-              <div className="space-y-1">
-                <label className="block text-xs" style={{ color: 'var(--s-secondary)' }}>اسم المستخدم</label>
+            <div className="space-y-3.5 max-w-md mx-auto">
+              <div className="space-y-1.5">
+                <label className="block text-xs text-center font-medium" style={{ color: 'var(--s-secondary)' }}>اسم المستخدم</label>
                 <input
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  dir="ltr"
                   placeholder="admin"
-                  className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
+                  className="w-full px-4 py-2.5 text-sm s-input text-center"
                 />
               </div>
-              <div className="space-y-1">
-                <label className="block text-xs" style={{ color: 'var(--s-secondary)' }}>كلمة المرور</label>
+              <div className="space-y-1.5">
+                <label className="block text-xs text-center font-medium" style={{ color: 'var(--s-secondary)' }}>كلمة المرور</label>
                 <input
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter' && isResumeLogin) submitAdmin(); }}
-                  dir="ltr"
                   placeholder="••••••••"
-                  className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
+                  className="w-full px-4 py-2.5 text-sm s-input text-center"
                 />
               </div>
               {!isResumeLogin && (
-                <div className="space-y-1">
-                  <label className="block text-xs" style={{ color: 'var(--s-secondary)' }}>تأكيد كلمة المرور</label>
+                <div className="space-y-1.5">
+                  <label className="block text-xs text-center font-medium" style={{ color: 'var(--s-secondary)' }}>تأكيد كلمة المرور</label>
                   <input
                     type="password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') submitAdmin(); }}
-                    dir="ltr"
                     placeholder="••••••••"
-                    className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
+                    className="w-full px-4 py-2.5 text-sm s-input text-center"
                   />
                 </div>
               )}
             </div>
-            <div className="flex items-center justify-between gap-3 pt-2">
+            <div className="flex items-center justify-between gap-3 pt-2 max-w-md mx-auto">
               {!isResumeLogin ? (
-                <button disabled={busy} onClick={submitPasskeyInstead} className="px-4 py-2.5 text-xs s-btn-ghost">
+                <button disabled={busy} onClick={submitPasskeyInstead} className="px-4 py-2.5 text-xs s-btn-ghost cursor-pointer">
                   أو استخدم Passkey
                 </button>
               ) : <span />}
-              <button disabled={busy} onClick={submitAdmin} className="px-6 py-2.5 text-sm s-btn-primary">
+              <button disabled={busy} onClick={submitAdmin} className="px-7 py-2.5 text-sm s-btn-primary cursor-pointer">
                 {busy ? 'جاري التحقق...' : isResumeLogin ? 'دخول ومتابعة' : 'التالي'}
               </button>
             </div>
           </div>
         )}
 
-        {/* STEP 2: MODELS */}
+        {/* STEP 2: VISUAL MODEL GALLERY */}
         {step === 2 && (
-          <div className="space-y-5">
-            <div>
-              <h2 className="text-base font-semibold">إضافة النموذج الرئيسي</h2>
+          <div className="space-y-4">
+            <div className="text-center">
+              <h2 className="text-base font-bold">اختر مزود الذكاء الاصطناعي</h2>
               <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
-                اختر مزود النموذج وأدخل مفتاح API (يُحفظ مشفراً محلياً)
+                اختر البطاقة المناسبة، أدخل مفتاح API، واضغط «اختبار الاتصال وجلب النماذج» — سنختار لك الأفضل تلقائياً.
               </p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              {PROVIDERS.map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => {
-                    setProviderId(p.id);
-                    setBaseUrl(p.base_url);
-                    setModelName(p.model);
-                    setTestNote('');
-                  }}
-                  className={`px-3.5 py-1.5 text-xs ${providerId === p.id ? 's-btn-primary' : 's-btn-ghost'}`}
-                >
-                  {p.name}
-                </button>
-              ))}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder="معرف النموذج" dir="ltr" className="px-3.5 py-2.5 text-sm s-input font-mono" />
-              <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="Base URL" dir="ltr" className="px-3.5 py-2.5 text-sm s-input font-mono" />
-              <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API Key" dir="ltr" className="sm:col-span-2 px-3.5 py-2.5 text-sm s-input font-mono" />
-            </div>
-            {fetchedModels.length > 0 && (
-              <select value={modelName} onChange={(e) => setModelName(e.target.value)} dir="ltr" className="w-full px-3.5 py-2 text-xs s-input font-mono">
-                {fetchedModels.map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-              </select>
-            )}
-            {testNote && <div className="text-xs" style={{ color: 'var(--s-secondary)' }}>{testNote}</div>}
-            <div className="flex items-center justify-between gap-2 pt-2">
-              <div className="flex items-center gap-2">
-                <button disabled={busy} onClick={fetchLiveModels} className="px-3.5 py-2 text-xs s-btn-ghost">جلب النماذج</button>
-                <button disabled={busy} onClick={testModelConnection} className="px-3.5 py-2 text-xs s-btn-ghost">فحص الاتصال</button>
-                <button disabled={busy} onClick={() => setStep(3)} className="px-3 py-2 text-xs" style={{ color: 'var(--s-muted)' }}>تخطي</button>
-              </div>
-              <button disabled={busy} onClick={saveModelAndNext} className="px-6 py-2.5 text-sm s-btn-primary">
-                {busy ? 'جاري الحفظ...' : 'حفظ والمتابعة'}
-              </button>
-            </div>
+            <ModelProviderPicker
+              mode="wizard"
+              busy={busy}
+              onSave={handleSaveModels}
+              onSkip={() => setStep(3)}
+            />
           </div>
         )}
 
-        {/* STEP 3: LANGUAGE, PREFERENCES & WEB CLIENT SHARING */}
+        {/* STEP 3: PREFERENCES, OPTIONAL SOUL.md & WEB CLIENT SHARING */}
         {step === 3 && (
           <div className="space-y-5">
-            <div>
-              <h2 className="text-base font-semibold">اللغة والتفضيلات ومشاركة Web Client</h2>
+            <div className="text-center">
+              <h2 className="text-base font-bold">التفضيلات ومشاركة Web Client</h2>
               <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
-                تحكم بلغة الواجهة ومشاركة نسخة العميل عبر المتصفح
+                تحكم بمشاركة نسخة المتصفح، أسلوب الرد، واستيراد ملف SOUL.md إن رغبت.
               </p>
             </div>
 
             <div className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="block text-xs" style={{ color: 'var(--s-secondary)' }}>اللغة الافتراضية</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button onClick={() => setLanguage('ar')} className={`py-2.5 text-sm ${language === 'ar' ? 's-btn-primary' : 's-btn-ghost'}`}>العربية</button>
-                  <button onClick={() => setLanguage('en')} className={`py-2.5 text-sm ${language === 'en' ? 's-btn-primary' : 's-btn-ghost'}`}>English</button>
-                </div>
-              </div>
-
-              <div className="p-4 rounded-lg bg-secondary/50 space-y-3">
+              <div className="s-card p-4 space-y-3">
                 <div className="flex items-center justify-between gap-3 text-sm">
                   <div>
-                    <div className="font-medium">مشاركة نسخة Client عبر المتصفح</div>
+                    <div className="font-bold">مشاركة نسخة Client عبر المتصفح</div>
                     <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>
                       إتاحة الوصول لواجهة الويب من أجهزتك الأخرى عبر الشبكة أو رابط خارجي
                     </div>
@@ -416,26 +333,27 @@ export function SetupWizard({
                     value={publicUrl}
                     onChange={(e) => setPublicUrl(e.target.value)}
                     placeholder="الرابط الخارجي الاختياري (مثال: https://sanad.yourdomain.com)"
-                    dir="ltr"
-                    className="w-full px-3.5 py-2 text-xs s-input font-mono"
+                    className="w-full px-4 py-2 text-xs s-input text-center"
                   />
                 )}
               </div>
 
-              <div className="space-y-1">
-                <label className="block text-xs" style={{ color: 'var(--s-secondary)' }}>تفضيل عام لأسلوب الرد (اختياري)</label>
+              <div className="space-y-1.5">
+                <label className="block text-xs text-center font-medium" style={{ color: 'var(--s-secondary)' }}>تفضيل مختصر لأسلوب الرد (اختياري)</label>
                 <input
                   value={assistantStyle}
                   onChange={(e) => setAssistantStyle(e.target.value)}
                   placeholder="مثال: ردود مختصرة ومباشرة بالعربية"
-                  className="w-full px-3.5 py-2.5 text-sm s-input"
+                  className="w-full px-4 py-2.5 text-sm s-input text-center"
                 />
               </div>
+
+              <SoulMdCard draftValue={soulMd} onDraftChange={setSoulMd} compact />
             </div>
 
             <div className="flex items-center justify-between pt-2">
-              <button onClick={() => setStep(2)} className="px-4 py-2 text-xs s-btn-ghost">السابق</button>
-              <button disabled={busy} onClick={savePreferencesAndNext} className="px-6 py-2.5 text-sm s-btn-primary">
+              <button onClick={() => setStep(2)} className="px-5 py-2 text-xs s-btn-ghost cursor-pointer">السابق</button>
+              <button disabled={busy} onClick={savePreferencesAndNext} className="px-7 py-2.5 text-sm s-btn-primary cursor-pointer">
                 {busy ? 'جاري الحفظ...' : 'التالي'}
               </button>
             </div>
@@ -445,8 +363,8 @@ export function SetupWizard({
         {/* STEP 4: PAIR ANDROID CLIENT (QR CODE) */}
         {step === 4 && (
           <div className="space-y-5">
-            <div>
-              <h2 className="text-base font-semibold">ربط تطبيق الهاتف (Android Client)</h2>
+            <div className="text-center">
+              <h2 className="text-base font-bold">ربط تطبيق الهاتف (Android Client)</h2>
               <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
                 افتح تطبيق سند على أندرويد وامسح الباركود أدناه لتوثيق الدخول فوراً
               </p>
@@ -466,11 +384,11 @@ export function SetupWizard({
                   const r = await apiFetch<{ code: string }>('/v1/web/pairing-code', { method: 'POST' });
                   setPairingCode(r.code);
                 }}
-                className="px-4 py-2 text-xs s-btn-ghost"
+                className="px-4 py-2 text-xs s-btn-ghost cursor-pointer"
               >
                 تجديد الباركود
               </button>
-              <button disabled={busy} onClick={finishSetup} className="px-6 py-2.5 text-sm s-btn-primary">
+              <button disabled={busy} onClick={finishSetup} className="px-7 py-2.5 text-sm s-btn-primary cursor-pointer">
                 {busy ? 'جاري الدخول...' : 'إنهاء والدخول'}
               </button>
             </div>

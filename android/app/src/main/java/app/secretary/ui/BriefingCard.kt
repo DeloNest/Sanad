@@ -3,6 +3,7 @@ package app.secretary.ui
 import android.content.Context
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.secretary.ui.theme.LocalSanadGlassChrome
 import app.secretary.ui.theme.StatusSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,15 +64,15 @@ fun BriefingCard(
         }
     }
 
-    ElevatedCard(
+    OutlinedCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
+        border = BorderStroke(1.dp, LocalSanadGlassChrome.current.cardBorder),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = LocalSanadGlassChrome.current.cardFill
+        )
     ) {
         Column(
             modifier = Modifier

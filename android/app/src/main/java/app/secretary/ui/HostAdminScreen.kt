@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import app.secretary.ui.theme.LocalSanadGlassChrome
 import app.secretary.ui.theme.SanadMonoFontFamily
 import app.secretary.ui.theme.StatusCritical
 import app.secretary.ui.theme.StatusSuccess
@@ -354,12 +356,13 @@ fun HostAdminScreen(
         }
     }
 
+    val glassChrome = LocalSanadGlassChrome.current
     LaunchedEffect(serverUrl, token) { reloadAll() }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Transparent)
             .statusBarsPadding()
     ) {
         Row(
@@ -390,9 +393,9 @@ fun HostAdminScreen(
         ) {
             // الإيقاف الطارئ
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, if (killSwitch) StatusCritical else MaterialTheme.colorScheme.outlineVariant)
+                shape = RoundedCornerShape(18.dp),
+                color = glassChrome.cardFill,
+                border = BorderStroke(1.dp, if (killSwitch) StatusCritical else glassChrome.cardBorder)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),

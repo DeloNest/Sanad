@@ -63,13 +63,14 @@ export function SearchEnginesCard({ onNotify }: Props) {
 
   return (
     <div className="s-card p-5 space-y-4">
-      <div className="space-y-0.5">
-        <div className="flex items-center gap-2 text-sm font-semibold">
+      <div className="space-y-1">
+        <div className="flex items-center gap-2 text-sm font-bold">
           <Globe className="size-4" />
-          <span>محركات البحث الحي (الأولوية: SearXNG ← Tavily ← Brave ← DuckDuckGo)</span>
+          <span>محركات البحث في الويب</span>
         </div>
-        <p className="text-xs" style={{ color: 'var(--s-secondary)' }}>
-          الافتراضي المجاني يعمل تلقائياً عبر DuckDuckGo وGoogle News RSS. أضف خادم SearXNG الخاص بك أو مفتاح Tavily/Brave لنتائج أسرع وأدق.
+        <p className="text-xs leading-relaxed" style={{ color: 'var(--s-secondary)' }}>
+          الافتراضي المجاني يعمل تلقائياً عبر <strong>DuckDuckGo وGoogle News</strong> بدون أي مفتاح أو إعداد.
+          الخيارات أدناه <strong>اختيارية تماماً</strong> لمن يرغب بنتائج إضافية عبر خادم <strong>SearXNG</strong> ذاتي الاستضافة أو <strong>Tavily</strong> أو <strong>Brave Search</strong> — وBrave ليس إجبارياً ولا الوحيد، كما أن محركات البحث منفصلة تماماً عن خوادم MCP.
         </p>
       </div>
 

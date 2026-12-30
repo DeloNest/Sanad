@@ -201,4 +201,4 @@ async def test_automated_eval_suite_passes() -> None:
     report = await run_all_evals()
     assert report["passed"] is True
     assert report["overall_score"] >= 0.95
-    assert APP_VERSION == "5.0.0"
+    assert APP_VERSION == "5.1.0"

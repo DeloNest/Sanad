@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl" class="dark" data-theme="dark" data-font="ibm" data-density="comfortable">
+<html lang="ar" dir="rtl" class="dark" data-theme="dark" data-font="cairo" data-density="comfortable">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -14,7 +14,7 @@
           var pref = localStorage.getItem('sanad_theme') || 'dark';
           var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
           var mode = pref === 'system' ? (sysDark ? 'dark' : 'light') : (pref === 'light' ? 'light' : 'dark');
-          var font = localStorage.getItem('sanad_font') === 'cairo' ? 'cairo' : 'ibm';
+          var font = localStorage.getItem('sanad_font') === 'ibm' ? 'ibm' : 'cairo';
           var density = localStorage.getItem('sanad_density') === 'compact' ? 'compact' : 'comfortable';
           var root = document.documentElement;
           root.classList.toggle('dark', mode === 'dark');

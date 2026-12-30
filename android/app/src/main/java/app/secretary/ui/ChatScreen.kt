@@ -40,6 +40,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -59,6 +60,7 @@ import app.secretary.core.network.FileUploadManager
 import app.secretary.core.network.SanadWebSocketClient
 import app.secretary.core.network.ServerWsEvent
 import app.secretary.core.network.UploadedFileMeta
+import app.secretary.ui.theme.LocalSanadGlassChrome
 import app.secretary.ui.theme.LocalSanadSemanticColors
 import app.secretary.ui.theme.SanadSansFontFamily
 import kotlinx.coroutines.launch
@@ -472,10 +474,10 @@ fun ChatScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Transparent)
             .statusBarsPadding()
     ) {
-        // شريط علوي هادئ ونظيف (هوية Zen Inspired — بدون أزرار دائرية مزدحمة أو ألوان متقلبة)
+        // شريط علوي هادئ ونظيف (هوية Smoked Glass)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -900,14 +902,14 @@ fun ChatScreen(
             }
         }
 
-        // صندوق الإدخال المتراص النظيف (Zen Inspired Composer — يرتفع بسلاسة فوق لوحة المفاتيح)
+        // صندوق الإدخال الزجاجي النظيف (Smoked Glass Composer)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            shape = RoundedCornerShape(22.dp),
+            color = LocalSanadGlassChrome.current.cardFill,
+            border = BorderStroke(1.dp, LocalSanadGlassChrome.current.cardBorder)
         ) {
             Column(
                 modifier = Modifier

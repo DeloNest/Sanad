@@ -30,7 +30,10 @@ import app.secretary.SanadApplication
 import app.secretary.core.network.ConnectionStatus
 import app.secretary.core.update.AppUpdateInfo
 import app.secretary.core.update.AppUpdater
+import androidx.compose.ui.graphics.Color
+import app.secretary.ui.theme.LocalSanadGlassChrome
 import app.secretary.ui.theme.SanadFontChoice
+import app.secretary.ui.theme.SanadGlassStyle
 import app.secretary.ui.theme.SanadMonoFontFamily
 import app.secretary.ui.theme.SanadThemeMode
 import app.secretary.ui.theme.StatusCritical
@@ -45,10 +48,12 @@ fun SettingsScreen(
     isNotificationAccessGranted: Boolean,
     isDarkTheme: Boolean = true,
     themeMode: SanadThemeMode = if (isDarkTheme) SanadThemeMode.DARK else SanadThemeMode.LIGHT,
-    fontChoice: SanadFontChoice = SanadFontChoice.IBM_PLEX,
+    glassStyle: SanadGlassStyle = SanadGlassStyle.VISION,
+    fontChoice: SanadFontChoice = SanadFontChoice.CAIRO,
     onBack: () -> Unit = {},
     onToggleDarkTheme: (Boolean) -> Unit = {},
     onSelectThemeMode: (SanadThemeMode) -> Unit = { onToggleDarkTheme(it != SanadThemeMode.LIGHT) },
+    onSelectGlassStyle: (SanadGlassStyle) -> Unit = {},
     onSelectFontChoice: (SanadFontChoice) -> Unit = {},
     onOpenNotificationSettings: () -> Unit,
     onSyncAll: () -> Unit,
@@ -57,6 +62,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val glassChrome = LocalSanadGlassChrome.current
     var showUnpairConfirm by remember { mutableStateOf(false) }
     val currentVersion = remember { AppUpdater.getCurrentVersion(context) }
     var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
@@ -67,7 +73,7 @@ fun SettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Transparent)
             .statusBarsPadding()
     ) {
         Row(
@@ -96,38 +102,41 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // المظهر والخط العربي (Zen Inspired)
+            // المظهر الزجاجي والخط العربي (Smoked Glass & Bento)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                shape = RoundedCornerShape(18.dp),
+                color = glassChrome.cardFill,
+                border = BorderStroke(1.dp, glassChrome.cardBorder)
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Column {
-                        Text("المظهر (Zen Inspired)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text("المظهر الزجاجي (Smoked Glass)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "اختر الداكن أو الفاتح أو تلقائي حسب النظام",
+                            "اختر الزجاجي المدخّن أو أوبسيديان بينتو أو الزجاجي النهاري",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         listOf(
-                            SanadThemeMode.SYSTEM to "تلقائي",
-                            SanadThemeMode.DARK to "داكن",
-                            SanadThemeMode.LIGHT to "فاتح"
-                        ).forEach { (mode, label) ->
-                            val active = themeMode == mode
+                            SanadGlassStyle.VISION to "مدخّن",
+                            SanadGlassStyle.BENTO to "بينتو",
+                            SanadGlassStyle.LIGHT to "نهاري"
+                        ).forEach { (style, label) ->
+                            val active = glassStyle == style
                             FilterChip(
                                 selected = active,
-                                onClick = { onSelectThemeMode(mode) },
+                                onClick = {
+                                    onSelectGlassStyle(style)
+                                    onSelectThemeMode(if (style == SanadGlassStyle.LIGHT) SanadThemeMode.LIGHT else SanadThemeMode.DARK)
+                                },
                                 label = { Text(label, style = MaterialTheme.typography.labelMedium) },
                                 modifier = Modifier.weight(1f)
                             )
@@ -141,8 +150,8 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             listOf(
-                                SanadFontChoice.IBM_PLEX to "IBM Plex",
-                                SanadFontChoice.CAIRO to "Cairo"
+                                SanadFontChoice.CAIRO to "Cairo",
+                                SanadFontChoice.IBM_PLEX to "IBM Plex"
                             ).forEach { (fc, label) ->
                                 FilterChip(
                                     selected = fontChoice == fc,
@@ -161,9 +170,9 @@ fun SettingsScreen(
             var bioEnabled by remember { mutableStateOf(bioPrefs.getBoolean("biometric_lock", false)) }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                shape = RoundedCornerShape(18.dp),
+                color = glassChrome.cardFill,
+                border = BorderStroke(1.dp, glassChrome.cardBorder)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -191,9 +200,9 @@ fun SettingsScreen(
             // حالة الاتصال بالخادم
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                shape = RoundedCornerShape(18.dp),
+                color = glassChrome.cardFill,
+                border = BorderStroke(1.dp, glassChrome.cardBorder)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -235,9 +244,9 @@ fun SettingsScreen(
             // صلاحية الإشعارات والبطارية
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                shape = RoundedCornerShape(18.dp),
+                color = glassChrome.cardFill,
+                border = BorderStroke(1.dp, glassChrome.cardBorder)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -297,9 +306,9 @@ fun SettingsScreen(
             // التحديث التلقائي المباشر
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                shape = RoundedCornerShape(18.dp),
+                color = glassChrome.cardFill,
+                border = BorderStroke(1.dp, glassChrome.cardBorder)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -367,9 +376,9 @@ fun SettingsScreen(
             // سجل الأعطال والتشخيص المحلي
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                shape = RoundedCornerShape(18.dp),
+                color = glassChrome.cardFill,
+                border = BorderStroke(1.dp, glassChrome.cardBorder)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("سجل استقرار التطبيق", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -408,9 +417,9 @@ fun SettingsScreen(
             // فك الارتباط
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                shape = RoundedCornerShape(18.dp),
+                color = glassChrome.cardFill,
+                border = BorderStroke(1.dp, glassChrome.cardBorder)
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),

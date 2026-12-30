@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.secretary.core.network.ServerWsEvent
+import app.secretary.ui.theme.LocalSanadGlassChrome
 import app.secretary.ui.theme.LocalSanadSemanticColors
 
 /**
@@ -34,6 +35,7 @@ fun HitlCard(
     val preview = actionRequest.preview
     val isT3 = actionRequest.riskTier == 3
     val semantics = LocalSanadSemanticColors.current
+    val glassChrome = LocalSanadGlassChrome.current
     var isEditing by remember { mutableStateOf(false) }
     var editedDraft by remember(actionRequest.actionId) { mutableStateOf(preview.draftText) }
 
@@ -46,9 +48,9 @@ fun HitlCard(
             .fillMaxWidth()
             .padding(vertical = 6.dp),
         shape = MaterialTheme.shapes.large,
-        border = BorderStroke(1.dp, if (isPending) tierAccent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, if (isPending) tierAccent.copy(alpha = 0.45f) else glassChrome.cardBorder),
         colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = glassChrome.cardFill
         )
     ) {
         Column(

@@ -12,11 +12,11 @@ import {
   QrCode,
   RefreshCw,
   ShieldCheck,
-  Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
 import { apiFetch } from './api';
+import { BrandLogo } from './components/BrandLogos';
 
 interface WaLiveStatus {
   bridge_running: boolean;
@@ -284,9 +284,7 @@ export default function MessagingChannelsHub({ onNotify, onAskSanad }: Props) {
                 className="size-11 rounded-lg flex items-center justify-center shrink-0"
                 style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-border)' }}
               >
-                <svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#25D366" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
-                </svg>
+                <BrandLogo id="whatsapp" size={28} />
               </div>
               <Badge variant={waConnected ? 'default' : 'secondary'}>{waStateLabel}</Badge>
             </div>
@@ -317,10 +315,7 @@ export default function MessagingChannelsHub({ onNotify, onAskSanad }: Props) {
                 className="size-11 rounded-lg flex items-center justify-center shrink-0"
                 style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-border)' }}
               >
-                <svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#29A9EB" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M22 2L11 13" />
-                  <path d="M22 2l-7 20-4-9-9-4 20-7z" />
-                </svg>
+                <BrandLogo id="telegram" size={28} />
               </div>
               <Badge variant={tgConnected ? 'default' : 'secondary'}>
                 {tgConnected ? 'متصل' : 'يحتاج إعداد'}
@@ -347,7 +342,7 @@ export default function MessagingChannelsHub({ onNotify, onAskSanad }: Props) {
                 className="size-11 rounded-lg flex items-center justify-center shrink-0"
                 style={{ background: 'var(--s-canvas)', border: '1px solid var(--s-border)' }}
               >
-                <Smartphone className="w-5 h-5" />
+                <BrandLogo id="android" size={26} />
               </div>
               <Badge variant="default">نشط تلقائياً</Badge>
             </div>
@@ -381,7 +376,8 @@ export default function MessagingChannelsHub({ onNotify, onAskSanad }: Props) {
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2.5">
+                  <BrandLogo id="whatsapp" size={24} />
                   <h3 className="text-lg font-semibold">WhatsApp</h3>
                   <Badge variant={waConnected ? 'default' : 'secondary'}>{waStateLabel}</Badge>
                 </div>

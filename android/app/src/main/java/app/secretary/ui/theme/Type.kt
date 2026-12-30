@@ -10,7 +10,7 @@ import app.secretary.R
 
 // ==========================================
 // Zen Inspired Bundled Typography
-// IBM Plex Sans Arabic (Default) · Cairo (Alt) · Inter (Latin) · JetBrains Mono · Playfair Display
+// Cairo (Default) · IBM Plex Sans Arabic (Alt) · Inter (Latin) · JetBrains Mono · Playfair Display
 // Zero letter-spacing on Arabic RTL roles so connected glyphs never break
 // ==========================================
 
@@ -40,7 +40,7 @@ val SanadSerifFontFamily = FontFamily(
     Font(R.font.playfair_display_regular, FontWeight.Normal)
 )
 
-fun sanadTypography(fontFamily: FontFamily = SanadIbmPlexFontFamily): Typography = Typography(
+fun sanadTypography(fontFamily: FontFamily = SanadSansFontFamily): Typography = Typography(
     headlineLarge = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.Bold,
@@ -127,4 +127,4 @@ fun sanadTypography(fontFamily: FontFamily = SanadIbmPlexFontFamily): Typography
     )
 )
 
-val SanadTypography = sanadTypography(SanadIbmPlexFontFamily)
+val SanadTypography = sanadTypography(SanadSansFontFamily)

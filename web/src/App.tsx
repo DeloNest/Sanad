@@ -6,23 +6,39 @@ import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import {
   ArrowUp,
+  Blocks,
+  Bookmark,
+  BriefcaseBusiness,
+  CheckCircle2,
   CirclePlus,
+  Code2,
   Cpu,
   Download,
+  FolderKanban,
+  FolderOpen,
   Globe,
+  Home,
+  LayoutGrid,
   Lock,
   LogOut,
+  Mail,
   Menu,
+  MessageCircleMore,
   Mic,
   Moon,
+  PanelRight,
   Paperclip,
   Plus,
   RefreshCw,
   Search,
+  Send,
+  Settings,
+  Shield,
   ShieldCheck,
   SlidersHorizontal,
   Square,
   Sun,
+  User,
   UserCog,
   Volume2,
   WifiOff,
@@ -32,8 +48,12 @@ import { apiFetch, loginPasskey } from './api';
 import { ArtifactDrawer, type ArtifactPayload } from './components/ArtifactDrawer';
 import { CommandPalette, type CommandItem } from './components/CommandPalette';
 import { KnowledgePanel } from './components/KnowledgePanel';
-import { useTheme } from './hooks/useTheme';
+import { ModelProviderPicker } from './components/ModelProviderPicker';
+import { SearchEnginesCard } from './components/SearchEnginesCard';
+import { SoulMdCard } from './components/SoulMdCard';
+import { useTheme, type BackdropPreset, type GlassStyle } from './hooks/useTheme';
 import ConversationsPanel from './ConversationsPanel';
+import EmailHub from './EmailHub';
 import JobsHub from './JobsHub';
 import { MessageContent } from './MessageContent';
 import { DesktopWindowBar, ProviderBrandIcon, ProviderCards } from './ProviderCards';
@@ -65,6 +85,8 @@ type SectionId =
   | 'files'
   | 'browser'
   | 'models'
+  | 'search'
+  | 'advanced_email'
   | 'integrations'
   | 'permissions'
   | 'preferences'
@@ -199,51 +221,51 @@ const PROVIDER_CATALOG = [
   { id: 'ollama', name: 'Ollama (محلي)', provider: 'ollama', base_url: 'http://localhost:11434/v1', models: ['qwen2.5:7b', 'llama3.2'] },
 ];
 
-function Icon({ name, size = 17 }: { name: string; size?: number }) {
-  const p = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.65, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+function Icon({ name, size = 18 }: { name: string; size?: number }) {
+  const sw = 1.85;
   switch (name) {
     case 'sidebar':
-      return <svg {...p}><rect x="3" y="4" width="18" height="16" rx="3" /><line x1="15" y1="4" x2="15" y2="20" /></svg>;
+      return <PanelRight size={size} strokeWidth={sw} />;
     case 'home':
-      return <svg {...p}><path d="M3 10.5L12 3l9 7.5" /><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" /></svg>;
+      return <Home size={size} strokeWidth={sw} />;
     case 'chat':
-      return <svg {...p}><path d="M21 12a8.5 8.5 0 0 1-8.5 8.5c-1.4 0-2.7-.3-3.9-.9L3 21l1.4-5.2A8.5 8.5 0 1 1 21 12z" /></svg>;
+      return <MessageCircleMore size={size} strokeWidth={sw} />;
     case 'check':
-      return <svg {...p}><circle cx="12" cy="12" r="9" /><path d="M8.5 12.5l2.3 2.3 4.7-5.3" /></svg>;
+      return <CheckCircle2 size={size} strokeWidth={sw} />;
     case 'tasks':
-      return <svg {...p}><rect x="3" y="5" width="18" height="16" rx="3" /><path d="M8 3v4M16 3v4M3 10h18" /></svg>;
+      return <FolderKanban size={size} strokeWidth={sw} />;
     case 'files':
-      return <svg {...p}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" /></svg>;
+      return <FolderOpen size={size} strokeWidth={sw} />;
     case 'browser':
-      return <svg {...p}><rect x="3" y="4" width="18" height="16" rx="3" /><line x1="3" y1="9" x2="21" y2="9" /></svg>;
+      return <Globe size={size} strokeWidth={sw} />;
     case 'cpu':
-      return <svg {...p}><rect x="6" y="6" width="12" height="12" rx="3" /><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" /></svg>;
+      return <Cpu size={size} strokeWidth={sw} />;
     case 'plug':
-      return <svg {...p}><path d="M12 22v-5" /><path d="M9 8V2M15 8V2" /><path d="M18 8v5a6 6 0 0 1-12 0V8z" /></svg>;
+      return <Blocks size={size} strokeWidth={sw} />;
     case 'sliders':
-      return <svg {...p}><line x1="4" y1="6" x2="20" y2="6" /><circle cx="9" cy="6" r="2" /><line x1="4" y1="12" x2="20" y2="12" /><circle cx="15" cy="12" r="2" /><line x1="4" y1="18" x2="20" y2="18" /><circle cx="10" cy="18" r="2" /></svg>;
+      return <Settings size={size} strokeWidth={sw} />;
     case 'bookmark':
-      return <svg {...p}><path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z" /></svg>;
+      return <Bookmark size={size} strokeWidth={sw} />;
     case 'shield':
-      return <svg {...p}><path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z" /></svg>;
+      return <Shield size={size} strokeWidth={sw} />;
     case 'search':
-      return <svg {...p}><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>;
+      return <Search size={size} strokeWidth={sw} />;
     case 'send':
-      return <svg {...p}><path d="M22 2L11 13" /><path d="M22 2l-7 20-4-9-9-4 20-7z" /></svg>;
+      return <Send size={size} strokeWidth={sw} />;
     case 'mail':
-      return <svg {...p}><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></svg>;
+      return <Mail size={size} strokeWidth={sw} />;
     case 'globe':
-      return <svg {...p}><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></svg>;
+      return <Globe size={size} strokeWidth={sw} />;
     case 'code':
-      return <svg {...p}><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg>;
+      return <Code2 size={size} strokeWidth={sw} />;
     case 'briefcase':
-      return <svg {...p}><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>;
+      return <BriefcaseBusiness size={size} strokeWidth={sw} />;
     case 'grid':
-      return <svg {...p}><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></svg>;
+      return <LayoutGrid size={size} strokeWidth={sw} />;
     case 'user':
-      return <svg {...p}><circle cx="12" cy="8" r="4" /><path d="M4 20a8 8 0 0 1 16 0" /></svg>;
+      return <User size={size} strokeWidth={sw} />;
     default:
-      return <svg {...p}><circle cx="12" cy="12" r="8" /></svg>;
+      return <LayoutGrid size={size} strokeWidth={sw} />;
   }
 }
 
@@ -281,9 +303,13 @@ export function App() {
   const [hostOffline, setHostOffline] = useState(false);
   const {
     theme,
-    themePref,
-    setThemePref,
     toggleTheme,
+    glassStyle,
+    setGlassStyle,
+    backdrop,
+    setBackdrop,
+    glassBlur,
+    setGlassBlur,
     fontPref,
     setFontPref,
     densityPref,
@@ -954,17 +980,19 @@ export function App() {
 
   if (authState === 'checking') {
     return (
-      <div className="h-full flex items-center justify-center p-6" style={{ background: 'var(--s-bg)' }}>
-        <div className="text-sm" style={{ color: 'var(--s-secondary)' }}>جاري التحميل...</div>
+      <div className="h-full flex items-center justify-center p-6 relative overflow-hidden">
+        <div className="sanad-ambient-stage" aria-hidden="true" />
+        <div className="text-sm relative z-10" style={{ color: 'var(--s-secondary)' }}>جاري التحميل...</div>
       </div>
     );
   }
 
   if (authState === 'setup' && setupStatus) {
     return (
-      <div className="h-full flex flex-col" style={{ background: 'var(--s-bg)' }}>
-        {isDesktopApp && <DesktopWindowBar />}
-        <div className="flex-1 min-h-0 overflow-hidden">
+      <div className="h-full flex flex-col relative overflow-hidden">
+        <div className="sanad-ambient-stage" aria-hidden="true" />
+        <div className="relative z-10">{isDesktopApp && <DesktopWindowBar />}</div>
+        <div className="flex-1 min-h-0 overflow-hidden relative z-10">
           <SetupWizard
             initialStatus={setupStatus}
             onFinished={() => {
@@ -979,22 +1007,23 @@ export function App() {
 
   if (authState !== 'ready') {
     return (
-      <div className="h-full flex flex-col" style={{ background: 'var(--s-bg)' }}>
-        {isDesktopApp && <DesktopWindowBar />}
-        <div className="flex-1 flex items-center justify-center p-6">
-          <div className="s-card p-7 max-w-sm w-full space-y-5" style={{ boxShadow: 'var(--shadow-sm)' }}>
-            <div className="space-y-1 text-center">
-              <h1 className="text-lg font-semibold">تسجيل الدخول</h1>
+      <div className="h-full flex flex-col relative overflow-hidden">
+        <div className="sanad-ambient-stage" aria-hidden="true" />
+        <div className="relative z-10">{isDesktopApp && <DesktopWindowBar />}</div>
+        <div className="flex-1 flex items-center justify-center p-6 relative z-10">
+          <div className="s-inset-panel rounded-[26px] p-7 max-w-sm w-full space-y-5">
+            <div className="space-y-1.5 text-center">
+              <div className="inline-flex items-center justify-center w-10 h-10 rounded-2xl s-btn-primary text-base font-extrabold mb-1">س</div>
+              <h1 className="text-lg font-extrabold">تسجيل الدخول</h1>
               <p className="text-xs" style={{ color: 'var(--s-secondary)' }}>أدخل بيانات المدير أو استخدم مفتاح المرور</p>
             </div>
-            {authErr && <div className="text-xs px-3 py-2 rounded-xl" style={{ background: 'var(--s-danger-bg)', color: 'var(--s-danger)' }}>{authErr}</div>}
+            {authErr && <div className="text-xs px-3 py-2 rounded-xl text-center" style={{ background: 'var(--s-danger-bg)', color: 'var(--s-danger)' }}>{authErr}</div>}
             <div className="space-y-3">
               <input
                 value={loginUser}
                 onChange={(e) => setLoginUser(e.target.value)}
                 placeholder="اسم المستخدم"
-                dir="ltr"
-                className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
+                className="w-full px-4 py-2.5 text-sm s-input text-center"
               />
               <input
                 type="password"
@@ -1002,13 +1031,12 @@ export function App() {
                 onChange={(e) => setLoginPass(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') handlePasswordLogin(); }}
                 placeholder="كلمة المرور"
-                dir="ltr"
-                className="w-full px-3.5 py-2.5 text-sm s-input font-mono"
+                className="w-full px-4 py-2.5 text-sm s-input text-center"
               />
-              <button onClick={handlePasswordLogin} className="w-full py-2.5 text-sm s-btn-primary">دخول</button>
+              <button onClick={handlePasswordLogin} className="w-full py-2.5 text-sm s-btn-primary cursor-pointer">دخول</button>
             </div>
             {setupStatus?.has_passkeys && (
-              <button onClick={handlePasskey} className="w-full py-2.5 text-xs s-btn-ghost">دخول عبر Passkey</button>
+              <button onClick={handlePasskey} className="w-full py-2.5 text-xs s-btn-ghost cursor-pointer">دخول عبر Passkey</button>
             )}
           </div>
         </div>
@@ -1020,6 +1048,8 @@ export function App() {
   const isSettingsSection =
     section === 'models' ||
     section === 'browser' ||
+    section === 'search' ||
+    section === 'advanced_email' ||
     section === 'preferences' ||
     section === 'permissions' ||
     section === 'security' ||
@@ -1027,7 +1057,7 @@ export function App() {
 
   const mainNav: Array<{ id: SectionId; label: string; icon: string; count?: number; active: boolean }> = [
     { id: 'chat', label: 'المحادثة', icon: 'chat', count: pendingApprovals.length || convCount || undefined, active: section === 'chat' || section === 'home' },
-    { id: 'integrations', label: 'الحسابات والخدمات', icon: 'plug', active: section === 'integrations' || section === 'email' },
+    { id: 'integrations', label: 'التطبيقات والربط', icon: 'plug', active: section === 'integrations' || section === 'email' },
     { id: 'tasks', label: 'المهام والملفات', icon: 'tasks', count: scheduledJobs.length || undefined, active: isWorkSection },
     { id: 'jobs', label: 'الوظائف والسيرة', icon: 'briefcase', active: section === 'jobs' },
     { id: 'models', label: 'الإعدادات', icon: 'sliders', active: isSettingsSection },
@@ -1055,18 +1085,18 @@ export function App() {
             <span>محادثة جديدة</span>
           </Button>
         ) : (
-          <Button
-            size="icon-sm"
+          <button
+            type="button"
             onClick={() => {
               setSection('chat');
               openConversation(null);
             }}
             title="محادثة جديدة"
             aria-label="محادثة جديدة"
-            className="rounded-lg shadow-2xs"
+            className="size-10 rounded-[14px] s-btn-primary flex items-center justify-center cursor-pointer"
           >
-            <Plus />
-          </Button>
+            <Plus size={19} strokeWidth={2.2} />
+          </button>
         )}
         {isMobileDrawer && (
           <button
@@ -1100,32 +1130,58 @@ export function App() {
           </kbd>
         </button>
       )}
-      <nav className="space-y-1 w-full shrink-0" aria-label="التنقل الرئيسي">
-        {filteredMainNav.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            title={item.label}
-            data-active={item.active}
-            onClick={() => {
-              setSection(item.id);
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center s-nav-item ${
-              !isMobileDrawer && sidebarCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2 text-[13.5px]'
-            }`}
-          >
-            <span className="flex items-center gap-2.5">
-              <Icon name={item.icon} size={16} />
-              {(isMobileDrawer || !sidebarCollapsed) && <span>{item.label}</span>}
-            </span>
-            {(isMobileDrawer || !sidebarCollapsed) && item.count ? (
-              <span className="text-xs font-mono px-1.5 py-0.5 rounded-md" style={{ color: 'var(--s-muted)' }}>
-                {item.count}
+      <nav
+        className={!isMobileDrawer && sidebarCollapsed ? 'flex flex-col items-center gap-1.5 w-full shrink-0' : 'space-y-1 w-full shrink-0'}
+        aria-label="التنقل الرئيسي"
+      >
+        {filteredMainNav.map((item) =>
+          !isMobileDrawer && sidebarCollapsed ? (
+            <button
+              key={item.id}
+              type="button"
+              title={item.label}
+              aria-label={item.label}
+              data-active={item.active}
+              onClick={() => {
+                setSection(item.id);
+                setMobileMenuOpen(false);
+              }}
+              className="s-nav-rail-btn cursor-pointer"
+            >
+              <Icon name={item.icon} size={19} />
+              {item.count ? (
+                <span
+                  className="absolute top-1.5 left-1.5 w-2 h-2 rounded-full"
+                  style={{ background: 'var(--primary)' }}
+                />
+              ) : null}
+            </button>
+          ) : (
+            <button
+              key={item.id}
+              type="button"
+              title={item.label}
+              data-active={item.active}
+              onClick={() => {
+                setSection(item.id);
+                setMobileMenuOpen(false);
+              }}
+              className="w-full flex items-center justify-between px-2.5 py-2 text-[13.5px] s-nav-item cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5">
+                <span className="s-nav-icon-wrap">
+                  <Icon name={item.icon} size={17} />
+                </span>
+                <span>{item.label}</span>
               </span>
-            ) : null}
-          </button>
-        ))}
+              {item.count ? (
+                <span className="text-xs font-mono px-2 py-0.5 rounded-full" style={{ background: 'var(--secondary)', color: 'var(--s-muted)' }}>
+                  {item.count}
+                </span>
+              ) : null}
+            </button>
+          )
+        )}
       </nav>
 
       {/* Integrated Conversations History */}
@@ -1173,23 +1229,25 @@ export function App() {
           onClick={toggleTheme}
           title={theme === 'dark' ? 'التبديل إلى الوضع الفاتح' : 'التبديل إلى الوضع الداكن'}
           aria-label={theme === 'dark' ? 'التبديل إلى الوضع الفاتح' : 'التبديل إلى الوضع الداكن'}
-          className="size-8 rounded-lg flex items-center justify-center shrink-0 s-row"
+          className={!isMobileDrawer && sidebarCollapsed ? 's-nav-rail-btn cursor-pointer' : 'size-9 rounded-xl flex items-center justify-center shrink-0 s-row cursor-pointer'}
           style={{ color: 'var(--s-secondary)' }}
         >
-          {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+          {theme === 'dark' ? <Sun size={17} strokeWidth={1.85} /> : <Moon size={17} strokeWidth={1.85} />}
         </button>
       </div>
     </>
   );
 
   return (
-    <div className="h-full flex md:p-2 md:gap-2 overflow-hidden" style={{ background: 'var(--s-sidebar)' }}>
-      {/* LAYER 0 — DESKTOP SIDEBAR SHELL */}
+    <div className="h-full flex md:p-3 md:gap-3 overflow-hidden relative">
+      {/* Ambient Backdrop Layer (Smoked Glass refracts real light & depth) */}
+      <div className="sanad-ambient-stage" aria-hidden="true" />
+
+      {/* LAYER 0 — FLOATING GLASS SIDEBAR SHELL */}
       <aside
-        className={`hidden md:flex shrink-0 flex-col py-2.5 px-2 select-none transition-[width] duration-150 ease-out ${
-          sidebarCollapsed ? 'w-[54px] items-center' : 'w-[248px]'
+        className={`hidden md:flex relative z-10 shrink-0 flex-col py-3 px-2.5 select-none rounded-2xl s-sidebar-glass transition-[width] duration-150 ease-out ${
+          sidebarCollapsed ? 'w-[60px] items-center' : 'w-[252px]'
         }`}
-        style={{ background: 'var(--s-sidebar)' }}
       >
         {renderSidebarBody(false)}
       </aside>
@@ -1198,12 +1256,11 @@ export function App() {
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 z-50 flex md:hidden"
-          style={{ background: 'color-mix(in oklch, var(--shadow-color) 55%, transparent)' }}
+          style={{ background: 'rgba(0, 0, 0, 0.50)', backdropFilter: 'blur(6px)' }}
           onClick={() => setMobileMenuOpen(false)}
         >
           <aside
-            className="w-[272px] max-w-[82vw] h-full flex flex-col py-3 px-3 border-l border-sidebar-border"
-            style={{ background: 'var(--s-sidebar)', boxShadow: 'var(--shadow-lg)' }}
+            className="w-[276px] max-w-[82vw] h-full flex flex-col py-3 px-3 s-sidebar-glass"
             onClick={(e) => e.stopPropagation()}
           >
             {renderSidebarBody(true)}
@@ -1211,8 +1268,8 @@ export function App() {
         </div>
       )}
 
-      {/* LAYER 1 — FLOATING INSET ROUNDED MAIN PANEL (shadcn SidebarInset) */}
-      <main className="flex-1 s-inset-panel md:rounded-xl flex flex-col overflow-hidden min-w-0 relative">
+      {/* LAYER 1 — FLOATING SMOKED GLASS MAIN PANEL */}
+      <main className="flex-1 s-inset-panel md:rounded-[24px] flex flex-col overflow-hidden min-w-0 relative z-10">
         {/* Frameless Windows Desktop In-App Window Controls */}
         {isDesktopApp && <DesktopWindowBar />}
 
@@ -1749,6 +1806,7 @@ export function App() {
               sendChat(prompt);
             }}
             onOpenBrowser={() => setSection('browser')}
+            onOpenSettingsSection={(sec) => setSection(sec)}
           />
         )}
 
@@ -1784,7 +1842,8 @@ export function App() {
                   {[
                     { id: 'models' as SectionId, label: 'النماذج والمزودون', IconComp: Cpu },
                     { id: 'browser' as SectionId, label: 'المتصفح المعزول', IconComp: Globe },
-                    { id: 'preferences' as SectionId, label: 'الذاكرة والتفضيلات', IconComp: SlidersHorizontal },
+                    { id: 'search' as SectionId, label: 'البحث في الويب', IconComp: Search },
+                    { id: 'preferences' as SectionId, label: 'المظهر والذاكرة', IconComp: SlidersHorizontal },
                   ].map(({ id, label, IconComp }) => (
                     <button
                       key={id}
@@ -1805,6 +1864,7 @@ export function App() {
                   </div>
                   {[
                     { id: 'permissions' as SectionId, label: 'القيود والصلاحيات', IconComp: ShieldCheck },
+                    { id: 'advanced_email' as SectionId, label: 'البريد المتعدد (IMAP)', IconComp: Mail },
                     { id: 'security' as SectionId, label: 'الأمان والأجهزة', IconComp: Lock },
                     { id: 'profile' as SectionId, label: 'الحساب والتحديثات', IconComp: UserCog },
                   ].map(({ id, label, IconComp }) => (
@@ -1844,76 +1904,57 @@ export function App() {
                     {showAddModel && (
                       <div className="s-settings-group">
                         <div className="s-settings-header">
-                          <div className="text-sm font-semibold">ربط مزود جديد</div>
+                          <div className="text-sm font-bold">ربط مزود ذكاء اصطناعي جديد</div>
                           <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>
-                            اختر المزود وأدخل مفتاح API ثم اجلب النماذج المتاحة أو اكتب اسم النموذج مباشرة.
+                            اختر البطاقة المناسبة، أدخل مفتاح API، واضغط «اختبار الاتصال وجلب النماذج».
                           </div>
                         </div>
-                        <div className="p-5 space-y-4">
-                          <div className="flex flex-wrap gap-1.5">
-                            {PROVIDER_CATALOG.map((p) => (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => {
-                                  setFormProvider(p.id);
-                                  setFormBaseUrl(p.base_url);
-                                  setFormModel(p.models[0]);
-                                }}
-                                className="px-3 py-1.5 text-xs rounded-lg flex items-center gap-2 transition-colors"
-                                style={{
-                                  background: formProvider === p.id ? 'var(--s-active)' : 'var(--s-canvas)',
-                                  border: `1px solid ${formProvider === p.id ? 'var(--s-border-strong)' : 'var(--s-border)'}`,
-                                  color: formProvider === p.id ? 'var(--s-text)' : 'var(--s-secondary)',
-                                }}
-                              >
-                                <ProviderBrandIcon id={p.id} size={14} />
-                                <span>{p.name}</span>
-                              </button>
-                            ))}
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                            <div className="space-y-1.5">
-                              <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>الدور</label>
-                              <select value={formProfile} onChange={(e) => setFormProfile(e.target.value as 'reasoner' | 'fast')} className="w-full px-3 py-2 text-sm s-input">
-                                <option value="reasoner">نموذج المهام الرئيسي (Reasoner)</option>
-                                <option value="fast">النموذج السريع (Fast)</option>
-                              </select>
-                            </div>
-                            <div className="space-y-1.5">
-                              <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>معرّف النموذج</label>
-                              <input value={formModel} onChange={(e) => setFormModel(e.target.value)} placeholder="deepseek-chat" dir="ltr" className="w-full px-3 py-2 text-sm s-input font-mono" />
-                            </div>
-                            <div className="sm:col-span-2 space-y-1.5">
-                              <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>نقطة الاتصال (Base URL)</label>
-                              <input value={formBaseUrl} onChange={(e) => setFormBaseUrl(e.target.value)} placeholder="https://api.deepseek.com/v1" dir="ltr" className="w-full px-3 py-2 text-sm s-input font-mono" />
-                            </div>
-                            <div className="sm:col-span-2 space-y-1.5">
-                              <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>مفتاح API</label>
-                              <input type="password" value={formApiKey} onChange={(e) => setFormApiKey(e.target.value)} placeholder="sk-..." dir="ltr" className="w-full px-3 py-2 text-sm s-input font-mono" />
-                            </div>
-                          </div>
-
-                          {fetchedModels.length > 0 && (
-                            <div className="space-y-1.5">
-                              <label className="block text-xs font-medium" style={{ color: 'var(--s-secondary)' }}>النماذج المتاحة من المزود</label>
-                              <select value={formModel} onChange={(e) => setFormModel(e.target.value)} dir="ltr" className="w-full px-3 py-2 text-sm s-input font-mono">
-                                {fetchedModels.map((m) => (
-                                  <option key={m} value={m}>{m}</option>
-                                ))}
-                              </select>
-                            </div>
-                          )}
-
-                          <div className="flex items-center justify-between pt-2 border-t" style={{ borderColor: 'var(--s-border)' }}>
-                            <Button size="sm" variant="secondary" disabled={fetchingModels || formBaseUrl.startsWith('cli://')} onClick={fetchAvailableModels}>
-                              {fetchingModels ? 'جاري الجلب...' : 'جلب النماذج المتاحة'}
-                            </Button>
-                            <Button size="sm" onClick={() => addModel()}>
-                              حفظ وتفعيل النموذج
-                            </Button>
-                          </div>
+                        <div className="p-4">
+                          <ModelProviderPicker
+                            mode="settings"
+                            initialProviderId={formProvider && formProvider !== 'deepseek' ? formProvider : undefined}
+                            onCancel={() => setShowAddModel(false)}
+                            onSave={async (entries, isCloud) => {
+                              try {
+                                const current = await apiFetch<{ config: { profiles: Record<string, any>; policy: any } }>('/v1/web/models');
+                                const profiles = structuredClone(current.config.profiles || {});
+                                const rChain = [...(profiles.reasoner?.chain || [])];
+                                const fChain = [...(profiles.fast?.chain || [])];
+                                for (const entry of entries) {
+                                  if (!rChain.some((x: any) => x.base_url === entry.base_url && x.model === entry.model)) {
+                                    rChain.push(entry);
+                                  }
+                                }
+                                const fastPick = entries.length > 1 ? entries[1] : entries[0];
+                                if (!fChain.some((x: any) => x.base_url === fastPick.base_url && x.model === fastPick.model)) {
+                                  fChain.push(fastPick);
+                                }
+                                profiles.reasoner = {
+                                  ...(profiles.reasoner || {}),
+                                  chain: rChain,
+                                  tools: true,
+                                  cloud: isCloud || Boolean(profiles.reasoner?.cloud),
+                                  enabled: true,
+                                };
+                                profiles.fast = {
+                                  ...(profiles.fast || {}),
+                                  chain: fChain,
+                                  tools: false,
+                                  cloud: isCloud || Boolean(profiles.fast?.cloud),
+                                  enabled: true,
+                                };
+                                await apiFetch('/v1/web/models', {
+                                  method: 'POST',
+                                  body: JSON.stringify({ profiles, policy: current.config.policy }),
+                                });
+                                setShowAddModel(false);
+                                notify(`تمت إضافة ${entries.length} نموذج بنجاح!`);
+                                await loadAll();
+                              } catch (e: any) {
+                                notify(e?.message || 'تعذر حفظ النماذج');
+                              }
+                            }}
+                          />
                         </div>
                       </div>
                     )}
@@ -2105,36 +2146,71 @@ export function App() {
                   </>
                 )}
 
-                {/* 3. MEMORY & PREFERENCES */}
+                {/* 3. WEB SEARCH (Separated from MCP) */}
+                {section === 'search' && (
+                  <>
+                    <div className="pb-5 border-b" style={{ borderColor: 'var(--s-border)' }}>
+                      <h1 className="text-xl font-bold tracking-tight">البحث في الويب</h1>
+                      <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
+                        محركات البحث الحي مفصولة بالكامل عن خوادم MCP. الافتراضي المجاني (DuckDuckGo + Google News) يعمل فوراً بدون أي مفتاح.
+                      </p>
+                    </div>
+                    <SearchEnginesCard onNotify={notify} />
+                  </>
+                )}
+
+                {/* 4. ADVANCED MULTI-ACCOUNT EMAIL (IMAP/SMTP) */}
+                {section === 'advanced_email' && (
+                  <>
+                    <div className="pb-5 border-b" style={{ borderColor: 'var(--s-border)' }}>
+                      <h1 className="text-xl font-bold tracking-tight">البريد المتعدد (IMAP / SMTP) — إعداد متقدم</h1>
+                      <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--s-secondary)' }}>
+                        هذا الخيار مخصّص فقط لمن يرغب في ربط <strong>عدة حسابات بريد مخصصة</strong> (مثل بريد العمل أو النطاق الخاص).
+                        البريد الرئيسي (Gmail / Outlook) يُربط بسهولة عبر تسجيل الدخول في <strong>التطبيقات والربط</strong>.
+                      </p>
+                    </div>
+                    <div className="s-settings-group">
+                      <EmailHub
+                        onNotify={notify}
+                        onAskSanad={(prompt) => {
+                          setSection('chat');
+                          sendChat(prompt);
+                        }}
+                      />
+                    </div>
+                  </>
+                )}
+
+                {/* 5. MEMORY & GLASS APPEARANCE PREFERENCES */}
                 {section === 'preferences' && (
                   <>
                     <div className="pb-5 border-b" style={{ borderColor: 'var(--s-border)' }}>
-                      <h1 className="text-xl font-semibold tracking-tight">الذاكرة والتفضيلات</h1>
+                      <h1 className="text-xl font-bold tracking-tight">المظهر والذاكرة</h1>
                       <p className="text-xs mt-1" style={{ color: 'var(--s-secondary)' }}>
-                        المظهر والخط والمعلومات الدائمة التي يعتمدها سند في ردوده وقراراته اليومية.
+                        تحكم بالثيم الزجاجي، الخلفية، شدة الضبابية، الخط العربي، والمعلومات الدائمة التي يتذكرها سند.
                       </p>
                     </div>
 
                     <div className="s-settings-group">
                       <div className="s-settings-header">
-                        <div className="text-xs font-semibold">المظهر والواجهة (Zen Inspired)</div>
+                        <div className="text-xs font-bold">المظهر الزجاجي (Smoked Glass & Bento)</div>
                       </div>
                       <div className="s-settings-row flex-wrap">
                         <div>
-                          <div className="text-sm font-medium">نمط الألوان</div>
-                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>اختر الداكن أو الفاتح أو تلقائي حسب النظام</div>
+                          <div className="text-sm font-medium">نمط الزجاج</div>
+                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>اختر بين الزجاجي المدخّن وأوبسيديان بينتو والزجاجي النهاري</div>
                         </div>
-                        <div className="s-tabs-track">
+                        <div className="s-tabs-track flex-wrap">
                           {([
-                            { id: 'system', label: 'تلقائي' },
-                            { id: 'dark', label: 'داكن' },
-                            { id: 'light', label: 'فاتح' },
-                          ] as const).map((m) => (
+                            { id: 'vision' as GlassStyle, label: 'زجاجي مدخّن' },
+                            { id: 'bento' as GlassStyle, label: 'أوبسيديان بينتو' },
+                            { id: 'light' as GlassStyle, label: 'زجاجي نهاري' },
+                          ]).map((m) => (
                             <button
                               key={m.id}
                               type="button"
-                              data-active={themePref === m.id}
-                              onClick={() => setThemePref(m.id)}
+                              data-active={glassStyle === m.id}
+                              onClick={() => setGlassStyle(m.id)}
                               className="s-tab"
                             >
                               {m.label}
@@ -2144,15 +2220,60 @@ export function App() {
                       </div>
                       <div className="s-settings-row flex-wrap">
                         <div>
+                          <div className="text-sm font-medium">خلفية انكسار الزجاج</div>
+                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>ألوان هادئة خلف النافذة الزجاجية</div>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {([
+                            { id: 'studio' as BackdropPreset, label: 'استوديو دافئ', swatch: 'linear-gradient(135deg,#8d694b,#24201f)' },
+                            { id: 'obsidian' as BackdropPreset, label: 'أوبسيديان ليلي', swatch: 'linear-gradient(135deg,#0f2027,#2c5364)' },
+                            { id: 'aurora' as BackdropPreset, label: 'شفق زمردي', swatch: 'linear-gradient(135deg,#10b981,#0284c7)' },
+                            { id: 'daylight' as BackdropPreset, label: 'إضاءة نهارية', swatch: 'linear-gradient(135deg,#ccfbf1,#fed7aa)' },
+                          ]).map((bg) => (
+                            <button
+                              key={bg.id}
+                              type="button"
+                              onClick={() => setBackdrop(bg.id)}
+                              className="px-3 py-1.5 rounded-full text-xs flex items-center gap-2 cursor-pointer transition-all"
+                              style={{
+                                background: backdrop === bg.id ? 'var(--s-active)' : 'var(--secondary)',
+                                border: `1px solid ${backdrop === bg.id ? 'var(--ring)' : 'var(--s-border)'}`,
+                              }}
+                            >
+                              <span className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/40" style={{ background: bg.swatch }} />
+                              <span>{bg.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="s-settings-row flex-wrap">
+                        <div>
+                          <div className="text-sm font-medium">شدة التعتيم الزجاجي</div>
+                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>تحكم بمقدار الضبابية ({glassBlur}px)</div>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <input
+                            type="range"
+                            min={10}
+                            max={48}
+                            value={glassBlur}
+                            onChange={(e) => setGlassBlur(Number(e.target.value))}
+                            className="w-36 accent-[var(--primary)] cursor-pointer"
+                          />
+                          <span className="text-xs font-mono w-10 text-left">{glassBlur}px</span>
+                        </div>
+                      </div>
+                      <div className="s-settings-row flex-wrap">
+                        <div>
                           <div className="text-sm font-medium">الخط العربي</div>
-                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>خطوط محلية مدمجة بدون تتبع خارجي</div>
+                          <div className="text-xs mt-0.5" style={{ color: 'var(--s-secondary)' }}>خطوط محلية مدمجة بدون تتبع خارجي (Cairo الافتراضي)</div>
                         </div>
                         <div className="s-tabs-track">
-                          <button type="button" data-active={fontPref === 'ibm'} onClick={() => setFontPref('ibm')} className="s-tab">
-                            IBM Plex Arabic
-                          </button>
                           <button type="button" data-active={fontPref === 'cairo'} onClick={() => setFontPref('cairo')} className="s-tab">
                             Cairo
+                          </button>
+                          <button type="button" data-active={fontPref === 'ibm'} onClick={() => setFontPref('ibm')} className="s-tab">
+                            IBM Plex Arabic
                           </button>
                         </div>
                       </div>
@@ -2171,6 +2292,8 @@ export function App() {
                         </div>
                       </div>
                     </div>
+
+                    <SoulMdCard onNotify={notify} />
 
                     <div className="s-settings-group">
                       <div className="s-settings-header">
@@ -2760,9 +2883,11 @@ export function App() {
           { id: 'nav-files', group: 'الأقسام', label: 'الملفات والمستندات', keywords: 'files pdf office', icon: 'files', onSelect: () => setSection('files') },
           { id: 'nav-browser', group: 'الأقسام', label: 'المتصفح المعزول', keywords: 'browser playwright', icon: 'browser', onSelect: () => setSection('browser') },
           { id: 'nav-models', group: 'الإعدادات', label: 'مزودو النماذج', keywords: 'models llm ollama omniroute', icon: 'models', onSelect: () => setSection('models') },
-          { id: 'nav-integrations', group: 'الإعدادات', label: 'الحسابات والتكاملات', keywords: 'integrations whatsapp telegram oauth', icon: 'integrations', onSelect: () => setSection('integrations') },
+          { id: 'nav-integrations', group: 'الأقسام', label: 'التطبيقات والربط', keywords: 'apps integrations whatsapp telegram instagram facebook tiktok oauth', icon: 'integrations', onSelect: () => setSection('integrations') },
+          { id: 'nav-search', group: 'الإعدادات', label: 'البحث في الويب', keywords: 'search searxng tavily brave duckduckgo', icon: 'browser', onSelect: () => setSection('search') },
+          { id: 'nav-imap', group: 'الإعدادات', label: 'البريد المتعدد (IMAP)', keywords: 'email imap smtp advanced', icon: 'email', onSelect: () => setSection('advanced_email') },
           { id: 'nav-permissions', group: 'الإعدادات', label: 'الصلاحيات والموافقات', keywords: 'permissions hitl', icon: 'permissions', onSelect: () => setSection('permissions') },
-          { id: 'nav-preferences', group: 'الإعدادات', label: 'الذاكرة والمظهر والتفضيلات', keywords: 'memory preferences theme font', icon: 'preferences', onSelect: () => setSection('preferences') },
+          { id: 'nav-preferences', group: 'الإعدادات', label: 'المظهر والذاكرة والتفضيلات', keywords: 'glass theme bento font cairo memory preferences', icon: 'preferences', onSelect: () => setSection('preferences') },
           { id: 'nav-security', group: 'الإعدادات', label: 'الأمان وإقران أندرويد', keywords: 'security passkey qr android', icon: 'security', onSelect: () => setSection('security') },
           { id: 'nav-profile', group: 'الإعدادات', label: 'الملف الشخصي', keywords: 'profile password', icon: 'profile', onSelect: () => setSection('profile') },
         ] satisfies CommandItem[]}
